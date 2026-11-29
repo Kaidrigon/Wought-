@@ -1,27 +1,22 @@
-.navigation-links {
 
+.navigation-links {
     display: flex;
 
     align-items: center;
-
     justify-content: center;
 
-    gap: clamp(0.75rem, 2vw, 2rem);
+    gap: clamp(0.5rem, 1vw, 0.85rem);
 
     min-width: 0;
 
     flex-wrap: nowrap;
 
-    overflow-x: auto;
+    overflow: visible;
 
     scrollbar-width: none;
-
     -ms-overflow-style: none;
-
 }
 
 .navigation-links::-webkit-scrollbar {
-
     display: none;
-
 }
