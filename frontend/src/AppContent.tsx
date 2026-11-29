@@ -3,7 +3,13 @@ import {
     Routes,
     Route,
     Navigate,
+    useLocation,
 } from "react-router-dom";
+
+import AppLayout from "./components/layout/AppLayout/AppLayout";
+
+import LoginPage from "./pages/LoginPage";
+import RegisterPage from "./pages/RegisterPage";
 
 import SearchPage from "./pages/SearchPage";
 import DetailPage from "./pages/DetailPage";
@@ -12,8 +18,6 @@ import PersonDetailPage from "./pages/PersonDetailPage";
 import WatchPage from "./pages/WatchPage";
 import AnimeWatchPage from "./pages/AnimeWatchPage";
 import DMCAPage from "./pages/DMCAPage";
-
-import AppLayout from "./components/layout/AppLayout/AppLayout";
 
 import CinemaPage from "./pages/CinemaPage";
 import AnimePage from "./pages/AnimePage";
@@ -28,6 +32,30 @@ import MyListPage from "./pages/MyListPage";
 import SettingsPage from "./pages/SettingsPage";
 
 export default function AppContent() {
+    const location = useLocation();
+
+    const isAuthRoute =
+        location.pathname === "/login" ||
+        location.pathname === "/register";
+
+    // AUTHENTICATION — WITHOUT APP LAYOUT
+    if (isAuthRoute) {
+        return (
+            <Routes>
+                <Route
+                    path="/login"
+                    element={<LoginPage />}
+                />
+
+                <Route
+                    path="/register"
+                    element={<RegisterPage />}
+                />
+            </Routes>
+        );
+    }
+
+    // STREAMING APPLICATION — WITH APP LAYOUT
     return (
         <AppLayout>
             <Routes>

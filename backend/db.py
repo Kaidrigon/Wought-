@@ -5,7 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 load_dotenv("apki.env")
 
-MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
+MONGO_URL = os.getenv("MONGO_URL", "mongodb+srv://kcorp666_db_user:1P7vbVe8UV0s9v1u@cluster0.6c3zulz.mongodb.net")
 client = AsyncIOMotorClient(MONGO_URL)
 db = client["movies"]
 
