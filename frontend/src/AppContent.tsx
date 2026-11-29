@@ -131,6 +131,11 @@ export default function AppContent() {
                     path="/anime/settings"
                     element={<SettingsPage />}
                 />
+                {/* GENERAL SETTINGS */}
+<Route
+    path="/settings"
+    element={<SettingsPage />}
+/>
 
                 {/* SEARCH */}
                 <Route
