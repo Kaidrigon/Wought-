@@ -1,23 +1,37 @@
+
 import {
+    lazy,
+    Suspense,
+    useEffect,
+    useRef,
     useState,
 } from "react";
+
+import type { ReactNode } from "react";
 
 import Hero from "../components/hero/Hero";
 
 import HeroNavigation
     from "../components/hero/HeroNavigation";
 
-import DonationJokeSection
-    from "../components/sections/DonationJokeSection";
+/*
+ * Lazy-loaded homepage sections.
+ */
+const DonationJokeSection = lazy(
+    () => import("../components/sections/DonationJokeSection")
+);
 
-import ContinueWatchingSection
-    from "../components/sections/ContinueWatchingSection";
+const ContinueWatchingSection = lazy(
+    () => import("../components/sections/ContinueWatchingSection")
+);
 
-import TrendingSection
-    from "../components/sections/TrendingSection";
+const TrendingSection = lazy(
+    () => import("../components/sections/TrendingSection")
+);
 
-import NowPlayingSection
-    from "../components/sections/NowPlayingSection";
+const NowPlayingSection = lazy(
+    () => import("../components/sections/NowPlayingSection")
+);
 
 import {
     useHero,
@@ -29,8 +43,93 @@ type HeroDirection =
     | "next"
     | "previous";
 
-export default function CinemaPage() {
+/*
+ * Deferred section loader.
+ *
+ * The actual component is not mounted,
+ * and its JavaScript chunk is not requested,
+ * until the user approaches the section.
+ */
+interface DeferredSectionProps {
+    children: ReactNode;
+}
 
+function DeferredSection({
+    children,
+}: DeferredSectionProps) {
+    const [visible, setVisible] = useState(false);
+
+    const triggerRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (visible) {
+            return;
+        }
+
+        const element = triggerRef.current;
+
+        if (!element) {
+            return;
+        }
+
+        /*
+         * Browser fallback.
+         * Older browsers without IntersectionObserver
+         * simply load the section normally.
+         */
+        if (typeof IntersectionObserver === "undefined") {
+            setVisible(true);
+            return;
+        }
+
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (entry.isIntersecting) {
+                    setVisible(true);
+                    observer.disconnect();
+                }
+            },
+            {
+                /*
+                 * Start loading before the section
+                 * actually enters the viewport.
+                 */
+                rootMargin: "600px 0px",
+                threshold: 0,
+            }
+        );
+
+        observer.observe(element);
+
+        return () => {
+            observer.disconnect();
+        };
+    }, [visible]);
+
+    return (
+        <>
+            {!visible && (
+                <div
+                    ref={triggerRef}
+                    aria-hidden="true"
+                    style={{
+                        width: "100%",
+                        height: 1,
+                        pointerEvents: "none",
+                    }}
+                />
+            )}
+
+            {visible && (
+                <Suspense fallback={null}>
+                    {children}
+                </Suspense>
+            )}
+        </>
+    );
+}
+
+export default function CinemaPage() {
     const {
         heroes,
         loading,
@@ -50,7 +149,6 @@ export default function CinemaPage() {
         nextIndex: number,
         nextDirection: HeroDirection
     ) => {
-
         if (
             heroes.length <= 1 ||
             nextIndex === activeIndex
@@ -58,27 +156,18 @@ export default function CinemaPage() {
             return;
         }
 
-        setDirection(
-            nextDirection
-        );
+        setDirection(nextDirection);
 
-        setActiveIndex(
-            nextIndex
-        );
+        setActiveIndex(nextIndex);
     };
 
     const goNext = () => {
-
-        if (
-            heroes.length <= 1
-        ) {
+        if (heroes.length <= 1) {
             return;
         }
 
         const nextIndex =
-            (
-                activeIndex + 1
-            ) %
+            (activeIndex + 1) %
             heroes.length;
 
         goToSlide(
@@ -88,10 +177,7 @@ export default function CinemaPage() {
     };
 
     const goPrevious = () => {
-
-        if (
-            heroes.length <= 1
-        ) {
+        if (heroes.length <= 1) {
             return;
         }
 
@@ -106,6 +192,9 @@ export default function CinemaPage() {
         );
     };
 
+    /*
+     * Keep the hero as the priority.
+     */
     if (
         loading ||
         heroes.length === 0
@@ -116,13 +205,13 @@ export default function CinemaPage() {
     return (
         <main className="home-page">
 
+            {/* Immediately loaded hero */}
+
             <section className="home-page__hero">
 
                 <Hero
                     hero={
-                        heroes[
-                            activeIndex
-                        ]
+                        heroes[activeIndex]
                     }
                     direction={
                         direction
@@ -146,15 +235,25 @@ export default function CinemaPage() {
 
             </section>
 
+            {/* Deferred homepage sections */}
+
             <div className="home-page__content">
 
-                <DonationJokeSection />
+                <DeferredSection>
+                    <DonationJokeSection />
+                </DeferredSection>
 
-                <ContinueWatchingSection />
+                <DeferredSection>
+                    <ContinueWatchingSection />
+                </DeferredSection>
 
-                <TrendingSection />
+                <DeferredSection>
+                    <TrendingSection />
+                </DeferredSection>
 
-                <NowPlayingSection />
+                <DeferredSection>
+                    <NowPlayingSection />
+                </DeferredSection>
 
             </div>
 

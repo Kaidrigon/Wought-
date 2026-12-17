@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 
 import OpeningTerminal from "../components/opening/OpeningTerminal";
@@ -21,101 +22,163 @@ function CorporateOrientation({
     const [decision, setDecision] =
         useState<OpeningDecision | null>(null);
 
-    const [loading, setLoading] =
-        useState(true);
+    const [decisionReady, setDecisionReady] =
+        useState(false);
 
     const [startupReady, setStartupReady] =
         useState(false);
 
+    const [completing, setCompleting] =
+        useState(false);
+
+    /*
+     * Run opening initialization and hero startup
+     * independently.
+     */
     useEffect(() => {
         let cancelled = false;
 
-        async function loadOpening() {
-            const [
-                result,
-            ] = await Promise.all([
-                initializeOpeningSystem(),
-                preloadHeroStartup(),
-            ]);
+        /*
+         * Determine whether an opening should appear.
+         */
+        initializeOpeningSystem()
+            .then((result) => {
+                if (cancelled) return;
 
-            if (cancelled) {
-                return;
-            }
+                setDecision(result);
+                setDecisionReady(true);
+            })
+            .catch((error) => {
+                console.error(
+                    "Opening initialization failed:",
+                    error
+                );
 
-            setDecision(result);
-            setStartupReady(true);
-            setLoading(false);
-        }
+                if (cancelled) return;
 
-        loadOpening();
+                setDecision(null);
+                setDecisionReady(true);
+            });
+
+        /*
+         * Preload hero data and initial hero artwork.
+         *
+         * This must finish before Continue becomes
+         * available.
+         */
+        preloadHeroStartup()
+            .then(() => {
+                if (cancelled) return;
+
+                setStartupReady(true);
+            })
+            .catch((error) => {
+                console.error(
+                    "Hero startup preload failed:",
+                    error
+                );
+
+                /*
+                 * Fail open if the preload fails.
+                 *
+                 * We don't want a network failure
+                 * trapping someone on the opening page.
+                 */
+                if (cancelled) return;
+
+                setStartupReady(true);
+            });
 
         return () => {
             cancelled = true;
         };
     }, []);
 
+    const shouldShowOpening =
+        decision?.shouldShowOpening === true;
+
     /*
-     * No opening rule won.
-     *
-     * RuleEngine returns null when there is nothing
-     * to show. Notify App.tsx after rendering instead
-     * of calling setState during render.
+     * When no opening is required, wait for startup
+     * to settle and then mount the real application.
      */
     useEffect(() => {
-        if (!loading && decision === null) {
+        if (
+            decisionReady &&
+            startupReady &&
+            !shouldShowOpening
+        ) {
             onComplete?.();
         }
-    }, [loading, decision, onComplete]);
+    }, [
+        decisionReady,
+        startupReady,
+        shouldShowOpening,
+        onComplete,
+    ]);
 
     /*
-     * Still determining whether an opening is required.
+     * Wait for the opening decision.
      */
-    if (loading) {
+    if (!decisionReady) {
         return null;
     }
 
     /*
-     * No opening required.
-     *
-     * App.tsx has been notified by the effect above
-     * and will replace this component with AppContent.
+     * Nothing to display.
      */
-    if (decision === null) {
+    if (!decision || !decision.shouldShowOpening) {
         return null;
     }
 
     /*
-     * Opening is required.
+     * Select a random joke.
      */
-    if (!decision.shouldShowOpening) {
-        return null;
-    }
-
     const joke =
-        decision.jokes[
-            Math.floor(
-                Math.random() *
+        decision.jokes.length > 0
+            ? decision.jokes[
+                Math.floor(
+                    Math.random() *
                     decision.jokes.length
-            )
-        ];
+                )
+            ].text
+            : "";
+
+    /*
+     * Complete the opening.
+     */
+    const handleContinue = async () => {
+        if (
+            completing ||
+            !startupReady
+        ) {
+            return;
+        }
+
+        setCompleting(true);
+
+        try {
+            await completeOpening(decision);
+
+            onComplete?.();
+        } catch (error) {
+            console.error(
+                "Failed to complete opening:",
+                error
+            );
+
+            setCompleting(false);
+        }
+    };
 
     return (
         <OpeningTerminal
             title="Corporate Orientation"
-            joke={joke.text}
-            ready={startupReady}
-            onContinue={async () => {
-                await completeOpening(
-                    decision
-                );
-
-                /*
-                 * Opening has completed.
-                 * Now remove the orientation and
-                 * mount the real application.
-                 */
-                onComplete?.();
-            }}
+            joke={joke}
+            ready={
+                startupReady &&
+                !completing
+            }
+            onContinue={handleContinue}
         />
     );
 }

@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 
 import Cursor from "./Cursor";
@@ -11,22 +12,16 @@ import {
 } from "../../utils/random";
 
 interface ContinueButtonProps {
-
     ready: boolean;
-
     onClick?: () => void;
-
 }
 
 function ContinueButton({
     ready,
     onClick,
 }: ContinueButtonProps) {
-
     const [prompt] = useState(() =>
-        getRandomItem(
-            continuePrompts
-        )
+        getRandomItem(continuePrompts)
     );
 
     const [displayedText, setDisplayedText] =
@@ -39,119 +34,80 @@ function ContinueButton({
         useState(false);
 
     /*
-     * Type the prompt exactly like before.
+     * Type the continue prompt.
      */
-
     useEffect(() => {
-
         let index = 0;
 
-        const interval =
-            window.setInterval(() => {
-
-                setDisplayedText(
-                    prompt.slice(
-                        0,
-                        index + 1
-                    )
-                );
-
-                index++;
-
-                if (
-                    index >=
-                    prompt.length
-                ) {
-
-                    window.clearInterval(
-                        interval
-                    );
-
-                    setTypingFinished(
-                        true
-                    );
-
-                }
-
-            }, 28);
-
-        return () =>
-            window.clearInterval(
-                interval
+        const interval = window.setInterval(() => {
+            setDisplayedText(
+                prompt.slice(0, index + 1)
             );
 
+            index++;
+
+            if (index >= prompt.length) {
+                window.clearInterval(interval);
+
+                setTypingFinished(true);
+            }
+        }, 28);
+
+        return () => {
+            window.clearInterval(interval);
+        };
     }, [prompt]);
 
     /*
-     * The button only activates when BOTH
-     * conditions are satisfied:
+     * Activate only when BOTH conditions
+     * have been satisfied:
      *
-     * 1. The terminal finished typing.
-     * 2. Startup data is ready.
+     * 1. Typing has finished.
+     * 2. Startup data and initial artwork are ready.
      */
+    const canContinue =
+        typingFinished && ready;
 
     useEffect(() => {
-
-        if (
-            typingFinished &&
-            ready
-        ) {
-
-            const timeout =
-                window.setTimeout(() => {
-
-                    setActivated(true);
-
-                }, 180);
-
-            return () =>
-                window.clearTimeout(
-                    timeout
-                );
-
+        if (!canContinue) {
+            setActivated(false);
+            return;
         }
 
-        setActivated(false);
+        const timeout = window.setTimeout(() => {
+            setActivated(true);
+        }, 180);
 
-    }, [
-        typingFinished,
-        ready,
-    ]);
+        return () => {
+            window.clearTimeout(timeout);
+        };
+    }, [canContinue]);
 
-    const canContinue =
-        typingFinished &&
-        ready;
+    /*
+     * Visual activation and actual click availability
+     * are tied together.
+     */
+    const isActive =
+        canContinue && activated && Boolean(onClick);
 
     return (
-
         <button
-
+            type="button"
             className={
-                activated
+                isActive
                     ? "continue-button active"
                     : "continue-button"
             }
-
-            onClick={
-                canContinue
-                    ? onClick
-                    : undefined
-            }
-
-            disabled={!canContinue}
-
+            onClick={isActive ? onClick : undefined}
+            disabled={!isActive}
         >
-
             {displayedText}
 
             {!typingFinished && (
                 <Cursor />
             )}
-
         </button>
-
     );
-
 }
 
 export default ContinueButton;
