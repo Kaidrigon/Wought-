@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
+
+CodecClass = Literal["h264", "hevc", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -22,3 +25,4 @@ class MovieBoxInternalSource:
     source_id: str
     upstream_url: str
     upstream_headers: dict[str, str] = field(default_factory=dict)
+    codec: CodecClass = "unknown"

@@ -14,11 +14,64 @@ from ..schemas import (
     StreamSource,
 )
 from .config import MOVIEBOX_PLACEHOLDER_MARKERS
-from .models import MovieBoxInternalSource
+from .models import CodecClass, MovieBoxInternalSource
 
 _PROVIDER_ID = "moviebox"
 _YEAR_RE = re.compile(r"^(\d{4})")
 _RES_RE = re.compile(r"(\d{3,4})")
+_MAX_GENERATED_EPISODES = 2000
+
+_H264_MARKERS: tuple[str, ...] = ("h264", "h.264", "avc1", "avc", "x264")
+_HEVC_MARKERS: tuple[str, ...] = ("h265", "h.265", "hevc", "hev1", "hvc1", "x265")
+_CODEC_FIELD_NAMES: tuple[str, ...] = ("codecName", "codec", "videoCodec", "vcodec", "encoding")
+_CODEC_RANK: dict[CodecClass, int] = {
+    "h264": 0,
+    "unknown": 1,
+    "hevc": 2,
+}
+
+
+def _match_codec_text(value: str) -> CodecClass:
+    low = value.strip().lower()
+    if not low:
+        return "unknown"
+    if any(marker in low for marker in _HEVC_MARKERS):
+        return "hevc"
+    if any(marker in low for marker in _H264_MARKERS):
+        return "h264"
+    return "unknown"
+
+
+def classify_stream_codec(resource: dict[str, Any], url: str) -> CodecClass:
+    """Classify a stream conservatively as ``h264``, ``hevc``, or ``unknown``.
+
+    Checks explicit structured codec metadata first, then conservative URL /
+    filename tokens. Never guesses ``h264`` merely because HEVC markers are absent.
+    """
+    for field in _CODEC_FIELD_NAMES:
+        raw_val = resource.get(field)
+        if isinstance(raw_val, str) and raw_val.strip():
+            detected = _match_codec_text(raw_val)
+            if detected != "unknown":
+                return detected
+
+    url_detected = _match_codec_text(url)
+    if url_detected != "unknown":
+        return url_detected
+
+    return "unknown"
+
+
+def _make_unique_source_id(base_id: str, codec: CodecClass, used_ids: set[str]) -> str:
+    candidate = base_id
+    if candidate in used_ids and codec != "unknown":
+        candidate = f"{base_id}_{codec}"
+    suffix = 2
+    while candidate in used_ids:
+        candidate = f"{base_id}_{suffix}"
+        suffix += 1
+    used_ids.add(candidate)
+    return candidate
 
 
 def is_placeholder_url(url: str | None) -> bool:
@@ -109,19 +162,76 @@ def parse_media_details(
             s_num = int(raw_s.get("se") or raw_s.get("season") or (idx + 1))
         except (TypeError, ValueError):
             s_num = idx + 1
-        try:
-            max_ep = int(raw_s.get("maxEp") or raw_s.get("episodeCount") or 0)
-        except (TypeError, ValueError):
-            max_ep = 0
-        eps = [
-            EpisodeItem(
-                external_id=f"{fallback_id}_s{s_num}e{ep_num}",
-                season_number=s_num,
-                episode_number=ep_num,
-                title=f"Episode {ep_num}",
-            )
-            for ep_num in range(1, max_ep + 1)
-        ]
+        if s_num < 0:
+            s_num = idx + 1
+
+        eps: list[EpisodeItem] = []
+        seen_ep_nums: set[int] = set()
+
+        for pool_key in ("allEp", "epList", "episodeList", "episodes", "list", "items"):
+            pool = raw_s.get(pool_key)
+            if not pool:
+                continue
+            if isinstance(pool, str):
+                for part in pool.split(","):
+                    part = part.strip()
+                    if not part.isdigit():
+                        continue
+                    ep_num = int(part)
+                    if 0 < ep_num <= _MAX_GENERATED_EPISODES and ep_num not in seen_ep_nums:
+                        seen_ep_nums.add(ep_num)
+                        eps.append(
+                            EpisodeItem(
+                                external_id=f"{fallback_id}_s{s_num}e{ep_num}",
+                                season_number=s_num,
+                                episode_number=ep_num,
+                                title=f"Episode {ep_num}",
+                            )
+                        )
+            elif isinstance(pool, list):
+                for entry in pool:
+                    ep_num: int | None = None
+                    ep_title: str | None = None
+                    if isinstance(entry, dict):
+                        raw_en = entry.get("ep") or entry.get("episodeNumber") or entry.get("episode_number")
+                        try:
+                            ep_num = int(raw_en) if raw_en is not None else None
+                        except (TypeError, ValueError):
+                            ep_num = None
+                        raw_t = entry.get("title")
+                        ep_title = str(raw_t).strip() or None if raw_t else None
+                    elif isinstance(entry, (int, str)) and str(entry).strip().isdigit():
+                        ep_num = int(str(entry).strip())
+                    if ep_num is not None and 0 < ep_num <= _MAX_GENERATED_EPISODES and ep_num not in seen_ep_nums:
+                        seen_ep_nums.add(ep_num)
+                        eps.append(
+                            EpisodeItem(
+                                external_id=f"{fallback_id}_s{s_num}e{ep_num}",
+                                season_number=s_num,
+                                episode_number=ep_num,
+                                title=ep_title or f"Episode {ep_num}",
+                            )
+                        )
+            if eps:
+                eps.sort(key=lambda e: e.episode_number)
+                break
+
+        if not eps:
+            try:
+                max_ep = int(raw_s.get("maxEp") or raw_s.get("max_ep") or raw_s.get("episodeCount") or 0)
+            except (TypeError, ValueError):
+                max_ep = 0
+            max_ep = max(0, min(max_ep, _MAX_GENERATED_EPISODES))
+            eps = [
+                EpisodeItem(
+                    external_id=f"{fallback_id}_s{s_num}e{ep_num}",
+                    season_number=s_num,
+                    episode_number=ep_num,
+                    title=f"Episode {ep_num}",
+                )
+                for ep_num in range(1, max_ep + 1)
+            ]
+
         total_eps += len(eps)
         seasons.append(SeasonItem(season_number=s_num, name=f"Season {s_num}", episodes=eps))
 
@@ -136,15 +246,27 @@ def parse_media_details(
 def parse_tv_bff_resources(
     play_data: dict[str, Any],
 ) -> tuple[list[StreamSource], dict[str, MovieBoxInternalSource]]:
-    """Extract only genuine non-placeholder full-length MP4 resources from TV BFF."""
+    """Extract only genuine non-placeholder full-length MP4 resources from TV BFF.
+
+    Ranks candidates deterministically for browser compatibility:
+    ``h264`` first, then ``unknown``, then ``hevc`` (kept as fallback when no
+    browser-native stream exists), ordered highest resolution first within each group.
+    """
     raw_resources = play_data.get("resources") or []
-    candidates: list[tuple[int, StreamSource, MovieBoxInternalSource]] = []
+    if not isinstance(raw_resources, list):
+        return [], {}
+
+    candidates: list[tuple[int, int, StreamSource, MovieBoxInternalSource]] = []
     seen_urls: set[str] = set()
+    used_source_ids: set[str] = set()
 
     for idx, res in enumerate(raw_resources):
         if not isinstance(res, dict):
             continue
-        url = str(res.get("url") or "").strip()
+        raw_url = res.get("url")
+        if not isinstance(raw_url, str):
+            continue
+        url = raw_url.strip()
         if not url.startswith("https://") or is_placeholder_url(url) or url in seen_urls:
             continue
         # Reject short anti-piracy/preview clips (< 60s) when reported.
@@ -158,12 +280,15 @@ def parse_tv_bff_resources(
         seen_urls.add(url)
         res_label = str(res.get("resolution") or "").strip() or None
         res_num = _parse_resolution_num(res_label)
-        source_id = f"moviebox_tv_{res_num or idx}"
+        codec = classify_stream_codec(res, url)
+        base_id = f"moviebox_tv_{res_num or idx}"
+        source_id = _make_unique_source_id(base_id, codec, used_source_ids)
 
         internal = MovieBoxInternalSource(
             source_id=source_id,
             upstream_url=url,
             upstream_headers={},
+            codec=codec,
         )
         public = StreamSource(
             source_id=source_id,
@@ -175,9 +300,9 @@ def parse_tv_bff_resources(
             required_headers={},
             requires_proxy=True,
         )
-        candidates.append((res_num, public, internal))
+        candidates.append((_CODEC_RANK[codec], -res_num, public, internal))
 
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
-    sources = [pair[1] for pair in candidates]
-    internals = {pair[1].source_id: pair[2] for pair in candidates}
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    sources = [item[2] for item in candidates]
+    internals = {item[2].source_id: item[3] for item in candidates}
     return sources, internals
