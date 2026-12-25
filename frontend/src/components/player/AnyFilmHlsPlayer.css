@@ -198,6 +198,67 @@
     background: rgba(3, 4, 4, 0.94);
 }
 
+.af-player__state--anifam-fail {
+    overflow-y: auto;
+    background:
+        radial-gradient(circle at 50% 24%, rgba(230, 124, 115, 0.14) 0%, transparent 56%),
+        repeating-linear-gradient(
+            to bottom,
+            rgba(255, 255, 255, 0.018) 0px,
+            rgba(255, 255, 255, 0.018) 1px,
+            transparent 1px,
+            transparent 4px
+        ),
+        rgba(3, 4, 4, 0.96);
+}
+
+.af-player__meme-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.42rem;
+    max-width: 34rem;
+    padding: 0.4rem 0.2rem;
+}
+
+.af-player__meme-status {
+    padding: 0.24rem 0.58rem;
+    border: 1px solid rgba(230, 124, 115, 0.42);
+    border-radius: 2px;
+    background: rgba(230, 124, 115, 0.09);
+    letter-spacing: 0.14em;
+}
+
+.af-player__meme-headline {
+    margin: 0.28rem 0 0.12rem;
+    font-size: clamp(1rem, 2.7vw, 1.48rem);
+    font-weight: 800;
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    text-transform: uppercase;
+    color: var(--af-text);
+    text-shadow:
+        -1px 0 rgba(230, 124, 115, 0.55),
+        1px 0 rgba(89, 231, 203, 0.42);
+}
+
+.af-player__meme-copy {
+    margin: 0;
+    max-width: 30rem;
+    font-size: clamp(0.72rem, 1.5vw, 0.84rem);
+    line-height: 1.45;
+    color: var(--af-muted);
+}
+
+.af-player__meme-cta {
+    margin: 0.16rem 0 0;
+    font-family: var(--af-mono);
+    font-size: clamp(0.72rem, 1.4vw, 0.8rem);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--af-text);
+}
+
 .af-player__scan {
     position: relative;
     width: 7.5rem;
@@ -765,6 +826,45 @@
     .af-player__skip {
         bottom: 4.35rem;
         right: 0.65rem;
+    }
+
+    .af-player__state--anifam-fail {
+        justify-content: flex-start;
+        padding: 0.95rem 0.85rem 1rem;
+    }
+
+    .af-player__meme-card {
+        gap: 0.3rem;
+        padding: 0;
+    }
+
+    .af-player__meme-status {
+        font-size: 0.54rem;
+        padding: 0.16rem 0.42rem;
+    }
+
+    .af-player__meme-headline {
+        font-size: 0.9rem;
+        margin-top: 0.12rem;
+    }
+
+    .af-player__meme-copy {
+        font-size: 0.68rem;
+        line-height: 1.35;
+    }
+
+    .af-player__meme-cta {
+        font-size: 0.68rem;
+    }
+
+    .af-player__state--anifam-fail .af-player__state-actions {
+        margin-top: 0.32rem;
+    }
+
+    .af-player__state--anifam-fail .af-player__action-btn {
+        min-height: 36px;
+        padding: 0 0.72rem;
+        font-size: 0.64rem;
     }
 
     .af-player__menu-backdrop {

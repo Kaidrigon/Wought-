@@ -7,7 +7,7 @@ import {
     type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import Hls from "hls.js";
+import Hls, { type ErrorData } from "hls.js";
 import {
     ArrowUpRight,
     Check,
@@ -62,6 +62,163 @@ type WebkitVideoElement = HTMLVideoElement & {
 
 const MAX_RECOVERIES_PER_SOURCE = 2;
 const CONTROLS_HIDE_DELAY_MS = 3500;
+const NON_RETRYABLE_PROXY_ERROR_CODES = new Set([
+    "upstream_access_denied",
+    "proxy_blocked",
+    "provider_disabled",
+    "integrations_disabled",
+    "invalid_proxy_ref",
+]);
+
+type NonRetryableReason = "access_denied" | "blocked";
+type FatalErrorState = {
+    kind: "anifam_access" | "generic";
+    message: string;
+};
+
+function decodeBodySnippet(value: unknown): string | null {
+    if (typeof value === "string") {
+        return value.slice(0, 4096);
+    }
+    if (value instanceof ArrayBuffer) {
+        try {
+            return new TextDecoder("utf-8").decode(value.slice(0, 4096));
+        } catch {
+            return null;
+        }
+    }
+    if (ArrayBuffer.isView(value)) {
+        try {
+            const view = new Uint8Array(
+                value.buffer,
+                value.byteOffset,
+                Math.min(value.byteLength, 4096)
+            );
+            return new TextDecoder("utf-8").decode(view);
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+function extractProxyErrorPayload(
+    value: unknown
+): { code: string | null; message: string | null } {
+    if (!value) {
+        return { code: null, message: null };
+    }
+
+    let obj: Record<string, unknown> | null = null;
+    if (typeof value === "object" && !(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value)) {
+        obj = value as Record<string, unknown>;
+    } else {
+        const text = decodeBodySnippet(value)?.trim();
+        if (!text || !text.startsWith("{")) {
+            return { code: null, message: null };
+        }
+        try {
+            const parsed: unknown = JSON.parse(text);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                obj = parsed as Record<string, unknown>;
+            }
+        } catch {
+            return { code: null, message: null };
+        }
+    }
+
+    if (!obj) {
+        return { code: null, message: null };
+    }
+
+    const detail =
+        obj.detail && typeof obj.detail === "object" && !Array.isArray(obj.detail)
+            ? (obj.detail as Record<string, unknown>)
+            : null;
+    const rawCode =
+        typeof obj.error === "string"
+            ? obj.error
+            : typeof detail?.error === "string"
+                ? detail.error
+                : null;
+    const rawMessage =
+        typeof obj.message === "string"
+            ? obj.message
+            : typeof detail?.message === "string"
+                ? detail.message
+                : null;
+
+    return {
+        code: rawCode ? rawCode.trim().toLowerCase() : null,
+        message: rawMessage ? rawMessage.trim().toLowerCase() : null,
+    };
+}
+
+function classifyHttpFailure(
+    status: number | undefined,
+    bodyCandidates: unknown[]
+): NonRetryableReason | null {
+    // Definitive HTTP authorization / permission failures.
+    if (status === 401 || status === 403) {
+        return "access_denied";
+    }
+
+    // Distinguish structured proxy denial errors from generic/transient 502s.
+    for (const candidate of bodyCandidates) {
+        const { code, message } = extractProxyErrorPayload(candidate);
+        if (code && NON_RETRYABLE_PROXY_ERROR_CODES.has(code)) {
+            return code === "upstream_access_denied" ? "access_denied" : "blocked";
+        }
+        if (
+            message &&
+            (message.includes("upstream media rejected request (http 403)") ||
+                message.includes("upstream media rejected request (http 401)"))
+        ) {
+            return "access_denied";
+        }
+    }
+
+    return null;
+}
+
+function readXhrBodyCandidates(xhr: XMLHttpRequest): unknown[] {
+    const candidates: unknown[] = [];
+    try {
+        if (xhr.responseType === "" || xhr.responseType === "text") {
+            if (xhr.responseText) {
+                candidates.push(xhr.responseText);
+            }
+        } else if (xhr.response !== null && xhr.response !== undefined) {
+            candidates.push(xhr.response);
+        }
+    } catch {
+        // Ignore XHR InvalidStateError for unsupported responseType access.
+    }
+    return candidates;
+}
+
+function classifyHlsError(data: ErrorData): NonRetryableReason | null {
+    const bodyCandidates: unknown[] = [];
+    let status =
+        typeof data.response?.code === "number" ? data.response.code : undefined;
+
+    if (data.response?.data !== undefined) {
+        bodyCandidates.push(data.response.data);
+    }
+    if (data.response?.text) {
+        bodyCandidates.push(data.response.text);
+    }
+
+    const details = data.networkDetails;
+    if (typeof XMLHttpRequest !== "undefined" && details instanceof XMLHttpRequest) {
+        if (status === undefined && details.status > 0) {
+            status = details.status;
+        }
+        bodyCandidates.push(...readXhrBodyCandidates(details));
+    }
+
+    return classifyHttpFailure(status, bodyCandidates);
+}
 
 function formatTime(seconds: number): string {
     if (!Number.isFinite(seconds) || seconds < 0) {
@@ -129,9 +286,12 @@ export default function AnyFilmHlsPlayer({
     const hideTimerRef = useRef<number | null>(null);
     const initialSeekDoneRef = useRef(false);
     const recoveryCountRef = useRef(0);
+    const terminalErrorRef = useRef(false);
     const onEventRef = useRef(onEvent);
     const activeSubtitleIdRef = useRef<string | null>(null);
     const startAtRef = useRef(startAt);
+
+    const isAniFam = source.providerId.trim().toLowerCase() === "anifam";
 
     useEffect(() => {
         onEventRef.current = onEvent;
@@ -144,7 +304,7 @@ export default function AnyFilmHlsPlayer({
     const [reloadToken, setReloadToken] = useState(0);
     const [loading, setLoading] = useState(true);
     const [buffering, setBuffering] = useState(false);
-    const [fatalError, setFatalError] = useState<string | null>(null);
+    const [fatalError, setFatalError] = useState<FatalErrorState | null>(null);
 
     const [playing, setPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
@@ -287,6 +447,7 @@ export default function AnyFilmHlsPlayer({
         let hls: Hls | null = null;
         initialSeekDoneRef.current = false;
         recoveryCountRef.current = 0;
+        terminalErrorRef.current = false;
 
         setLoading(true);
         setBuffering(false);
@@ -300,6 +461,54 @@ export default function AnyFilmHlsPlayer({
         setDetectedHeight(null);
         setAudioTracks([]);
         setActiveAudioTrack(0);
+
+        const teardownMediaPipeline = () => {
+            if (hls) {
+                const instance = hls;
+                hls = null;
+                if (hlsRef.current === instance) {
+                    hlsRef.current = null;
+                }
+                instance.stopLoad();
+                instance.detachMedia();
+                instance.destroy();
+            }
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+        };
+
+        const failPermanently = (errorState: FatalErrorState) => {
+            if (cancelled || terminalErrorRef.current) return;
+            terminalErrorRef.current = true;
+            setLoading(false);
+            setBuffering(false);
+            setFatalError(errorState);
+            emitEvent("error");
+            // Defer teardown by a microtask when triggered from an XHR load event
+            // so hls.js finishes its current callback before destroying loaders/timers.
+            queueMicrotask(() => {
+                if (!cancelled) {
+                    teardownMediaPipeline();
+                }
+            });
+        };
+
+        const buildNonRetryableState = (reason: NonRetryableReason): FatalErrorState => {
+            if (isAniFam) {
+                return {
+                    kind: "anifam_access",
+                    message: "Try another provider. 😭",
+                };
+            }
+            return {
+                kind: "generic",
+                message:
+                    reason === "access_denied"
+                        ? "The upstream media server rejected this stream."
+                        : "This stream was blocked before playback could start.",
+            };
+        };
 
         const tryApplyStartOffset = () => {
             if (initialSeekDoneRef.current) return;
@@ -376,10 +585,14 @@ export default function AnyFilmHlsPlayer({
             setVolume(video.volume);
         };
         const onNativeError = () => {
-            if (cancelled || hls !== null) return;
+            if (cancelled || hls !== null || terminalErrorRef.current) return;
+            terminalErrorRef.current = true;
             setLoading(false);
             setBuffering(false);
-            setFatalError("The feed blinked. Retry if you're stubborn.");
+            setFatalError({
+                kind: "generic",
+                message: "The feed blinked. Retry if you're stubborn.",
+            });
             emitEvent("error");
         };
 
@@ -404,6 +617,25 @@ export default function AnyFilmHlsPlayer({
                 fragLoadingMaxRetry: 2,
                 xhrSetup: (xhr) => {
                     xhr.withCredentials = false;
+                    // Inspect non-2xx responses immediately so deterministic proxy denial
+                    // responses (e.g. HTTP 502 with error="upstream_access_denied") fail
+                    // fast before hls.js schedules internal retries.
+                    xhr.addEventListener(
+                        "load",
+                        () => {
+                            if (cancelled || terminalErrorRef.current || xhr.status < 400) {
+                                return;
+                            }
+                            const reason = classifyHttpFailure(
+                                xhr.status,
+                                readXhrBodyCandidates(xhr)
+                            );
+                            if (reason) {
+                                failPermanently(buildNonRetryableState(reason));
+                            }
+                        },
+                        { once: true }
+                    );
                 },
             });
             hlsRef.current = hls;
@@ -459,7 +691,19 @@ export default function AnyFilmHlsPlayer({
             });
 
             hls.on(Hls.Events.ERROR, (_evt, data) => {
-                if (cancelled || !data.fatal) return;
+                if (cancelled || terminalErrorRef.current) return;
+
+                // Fail fast on definitive HTTP 401/403 or structured proxy denial errors
+                // even before hls.js escalates them to fatal after internal retries.
+                if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                    const nonRetryableReason = classifyHlsError(data);
+                    if (nonRetryableReason) {
+                        failPermanently(buildNonRetryableState(nonRetryableReason));
+                        return;
+                    }
+                }
+
+                if (!data.fatal) return;
 
                 if (recoveryCountRef.current < MAX_RECOVERIES_PER_SOURCE) {
                     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -476,14 +720,13 @@ export default function AnyFilmHlsPlayer({
                     }
                 }
 
-                setLoading(false);
-                setBuffering(false);
-                setFatalError(
-                    data.type === Hls.ErrorTypes.NETWORK_ERROR
-                        ? "The stream stopped answering. Probably dramatic, possibly offline."
-                        : "The decoder lost its nerve on this feed."
-                );
-                emitEvent("error");
+                failPermanently({
+                    kind: "generic",
+                    message:
+                        data.type === Hls.ErrorTypes.NETWORK_ERROR
+                            ? "The stream stopped answering. Probably dramatic, possibly offline."
+                            : "The decoder lost its nerve on this feed.",
+                });
             });
 
             hls.loadSource(source.streamUrl);
@@ -495,8 +738,12 @@ export default function AnyFilmHlsPlayer({
                 // Autoplay may be blocked; tap Play manually.
             });
         } else {
+            terminalErrorRef.current = true;
             setLoading(false);
-            setFatalError("This browser refuses to speak HLS.");
+            setFatalError({
+                kind: "generic",
+                message: "This browser refuses to speak HLS.",
+            });
             emitEvent("error");
         }
 
@@ -513,17 +760,9 @@ export default function AnyFilmHlsPlayer({
             video.removeEventListener("volumechange", onVolumeChange);
             video.removeEventListener("error", onNativeError);
 
-            if (hls) {
-                hls.stopLoad();
-                hls.detachMedia();
-                hls.destroy();
-                hlsRef.current = null;
-            }
-            video.pause();
-            video.removeAttribute("src");
-            video.load();
+            teardownMediaPipeline();
         };
-    }, [applySubtitleSelection, emitEvent, reloadToken, source.streamUrl]);
+    }, [applySubtitleSelection, emitEvent, isAniFam, reloadToken, source.streamUrl]);
 
     // Fullscreen change listener (standard + Escape on fallback maximized).
     useEffect(() => {
@@ -964,31 +1203,79 @@ export default function AnyFilmHlsPlayer({
             )}
 
             {fatalError && (
-                <div className="af-player__state af-player__state--solid" role="alert">
-                    <span className="af-player__signal af-player__signal--err">
-                        FEED // INTERRUPTED
-                    </span>
-                    <p className="af-player__state-title">The feed blinked.</p>
-                    <p className="af-player__state-note">{fatalError}</p>
-                    <div className="af-player__state-actions">
-                        <button
-                            type="button"
-                            className="af-player__action-btn"
-                            onClick={() => setReloadToken((n) => n + 1)}
-                        >
-                            <RotateCcw size={14} />
-                            <span>Retry</span>
-                        </button>
-                        {onFallbackRequested && (
-                            <button
-                                type="button"
-                                className="af-player__action-btn af-player__action-btn--ghost"
-                                onClick={onFallbackRequested}
-                            >
-                                <span>Try another provider</span>
-                            </button>
-                        )}
-                    </div>
+                <div
+                    className={`af-player__state af-player__state--solid${
+                        fatalError.kind === "anifam_access" ? " af-player__state--anifam-fail" : ""
+                    }`}
+                    role="alert"
+                >
+                    {fatalError.kind === "anifam_access" ? (
+                        <div className="af-player__meme-card">
+                            <span className="af-player__signal af-player__signal--err af-player__meme-status">
+                                STATUS: NOT THE GOAT. NOT READY.
+                            </span>
+                            <h3 className="af-player__meme-headline">
+                                BRO, THE ANIME IS NOT GOING ANYWHERE. 💀
+                            </h3>
+                            <p className="af-player__meme-copy">
+                                You were so desperate to watch this show that you found a provider
+                                that&apos;s still fighting for its life.
+                            </p>
+                            <p className="af-player__meme-copy">
+                                AniFam isn&apos;t ready for production yet. Maybe let it finish its
+                                character development first.
+                            </p>
+                            <p className="af-player__meme-cta">
+                                {fatalError.message}
+                            </p>
+                            <div className="af-player__state-actions">
+                                {onFallbackRequested && (
+                                    <button
+                                        type="button"
+                                        className="af-player__action-btn"
+                                        onClick={onFallbackRequested}
+                                    >
+                                        <span>Try another provider</span>
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    className="af-player__action-btn af-player__action-btn--ghost"
+                                    onClick={() => setReloadToken((n) => n + 1)}
+                                >
+                                    <RotateCcw size={14} />
+                                    <span>Retry</span>
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            <span className="af-player__signal af-player__signal--err">
+                                FEED // INTERRUPTED
+                            </span>
+                            <p className="af-player__state-title">The feed blinked.</p>
+                            <p className="af-player__state-note">{fatalError.message}</p>
+                            <div className="af-player__state-actions">
+                                <button
+                                    type="button"
+                                    className="af-player__action-btn"
+                                    onClick={() => setReloadToken((n) => n + 1)}
+                                >
+                                    <RotateCcw size={14} />
+                                    <span>Retry</span>
+                                </button>
+                                {onFallbackRequested && (
+                                    <button
+                                        type="button"
+                                        className="af-player__action-btn af-player__action-btn--ghost"
+                                        onClick={onFallbackRequested}
+                                    >
+                                        <span>Try another provider</span>
+                                    </button>
+                                )}
+                            </div>
+                        </>
+                    )}
                 </div>
             )}
 
