@@ -1,8 +1,12 @@
+import logging
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from routers import accounts, catalog, details, people, recommendations, roasts
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Wought+ Live API")
 app.add_middleware(
@@ -29,6 +33,16 @@ app.include_router(details.router)
 app.include_router(people.router)
 app.include_router(recommendations.router)
 app.include_router(roasts.router)
+# Legacy duplicate MeowTV/Castle router (routers/integrations.py) retired in Phase 14;
+# canonical Castle lives under /integrations/anyfilm/providers/castle/*.
+# Legacy files remain preserved on disk for reference.
+
+try:
+    from routers import anyfilm_integrations
+
+    app.include_router(anyfilm_integrations.router)
+except Exception:
+    logger.exception("Optional AnyFilm integrations router failed to initialize; continuing without it.")
 
 
 if __name__ == "__main__":

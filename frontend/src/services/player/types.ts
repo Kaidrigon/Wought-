@@ -14,17 +14,14 @@ export type PlayerRequest = {
     mediaType: PlayerMediaType;
 
     tmdbId?: number | null;
-
     imdbId?: string | null;
 
     season?: number | null;
-
     episode?: number | null;
 
     startAt?: number | null;
 
     autoplay?: boolean;
-
     autonext?: boolean;
 
     subtitleLanguage?: string | null;
@@ -34,14 +31,10 @@ export type PlayerOptions = {
     baseUrl: string;
 
     providerBaseUrls?: Partial<
-        Record<
-            PlayerProviderId,
-            string
-        >
+        Record<PlayerProviderId, string>
     >;
 
     autoplay?: boolean;
-
     autonext?: boolean;
 
     subtitleLanguage?: string | null;
@@ -60,25 +53,20 @@ export type PlayerEvent = {
     mediaType: PlayerMediaType;
 
     tmdbId?: number | null;
-
     imdbId?: string | null;
 
     season?: number | null;
-
     episode?: number | null;
 
     status: PlayerStatus;
 
     currentTime: number;
-
     duration: number;
 };
 
 export interface VideoProvider {
     id: PlayerProviderId;
-
     name: string;
-
     priority: number;
 
     supports(
@@ -94,3 +82,32 @@ export interface VideoProvider {
         event: MessageEvent
     ): PlayerEvent | null;
 }
+
+export type PlayerCandidate = {
+    provider: VideoProvider;
+    url: string;
+};
+
+export type ProviderHealth = {
+    providerId: PlayerProviderId;
+
+    consecutiveFailures: number;
+    successfulSessions: number;
+
+    lastFailureAt: number | null;
+    lastSuccessAt: number | null;
+
+    isCoolingDown: boolean;
+};
+
+export type PlaybackAttemptStatus =
+    | "prepared"
+    | "started"
+    | "failed"
+    | "completed";
+
+export type PlaybackAttempt = {
+    providerId: PlayerProviderId;
+    url: string;
+    status: PlaybackAttemptStatus;
+};

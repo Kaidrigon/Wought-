@@ -1,41 +1,70 @@
-# Logs
-logs
+# ============================================================
+# Logs & temporary files
+# ============================================================
+logs/
 *.log
+*.tmp
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
+# ============================================================
+# Node / Frontend (Vite)
+# ============================================================
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.vite/
+**/.vite/
 *.local
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+# ============================================================
+# Python / Backend
+# ============================================================
+**/__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
 
-# Ignore environment variables
+# ============================================================
+# Environment variables & secrets (preserve safe templates)
+# ============================================================
+.env
 *.env
 *.env.*
 **/*.env
 backend/apki.env
 frontend/.env.local
+*.pem
+*.key
+*.p12
+*.pfx
 
-# Python caching (Backend)
-**/__pycache__/
-*.py[cod]
-*$py.class
+!.env.example
+!.env.template
+!.env.sample
+!**/.env.example
+!**/.env.template
+!**/.env.sample
 
-# Vite caching
-.vite/
-**/.vite/
+# ============================================================
+# Editor / IDE & OS metadata
+# ============================================================
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
 

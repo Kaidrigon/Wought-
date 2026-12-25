@@ -20,6 +20,19 @@ import {
 } from "lucide-react";
 
 import AnimeVideoPlayer from "../components/player/AnimeVideoPlayer";
+import AnyFilmHlsPlayer from "../components/player/AnyFilmHlsPlayer";
+import AnyFilmMp4Player from "../components/player/AnyFilmMp4Player";
+
+import {
+    isAnyFilmAniFamEnabled,
+    isAnyFilmCastleEnabled,
+    isAnyFilmMovieBoxEnabled,
+    resolveAniFamEpisode,
+    resolveCastleAnimeEpisode,
+    resolveMovieBoxAnimeEpisode,
+    type AnyFilmPlaybackEvent,
+    type AnyFilmResolvedEpisode,
+} from "../services/integrations/anyfilm";
 
 import {
     buildAnimePlayerUrl,
@@ -31,6 +44,8 @@ import type {
     AnimePlayerLanguage,
     AnimePlayerProviderId,
 } from "../services/player/animeTypes";
+
+type WatchProviderId = AnimePlayerProviderId | "anifam" | "castle" | "moviebox";
 
 import { apiFetch } from "../services/api/api";
 
@@ -219,12 +234,36 @@ export default function AnimeWatchPage() {
     =================================================
     */
 
+    const anifamEnabled = isAnyFilmAniFamEnabled();
+    const castleEnabled = isAnyFilmCastleEnabled();
+    const movieboxEnabled = isAnyFilmMovieBoxEnabled();
+
     const [
         selectedProviderId,
         setSelectedProviderId,
-    ] = useState<AnimePlayerProviderId>(
+    ] = useState<WatchProviderId>(
         "megaplay"
     );
+
+    const [
+        anifamResolved,
+        setAnifamResolved,
+    ] = useState<AnyFilmResolvedEpisode | null>(null);
+
+    const [
+        anifamLoading,
+        setAnifamLoading,
+    ] = useState(false);
+
+    const [
+        anifamError,
+        setAnifamError,
+    ] = useState<string | null>(null);
+
+    const [
+        anifamRetryToken,
+        setAnifamRetryToken,
+    ] = useState(0);
 
     /*
     =================================================
@@ -519,6 +558,9 @@ export default function AnimeWatchPage() {
 
         if (!validAnimeId) {
             setPlayer(null);
+            setAnifamResolved(null);
+            setAnifamLoading(false);
+            setAnifamError(null);
 
             setError("That anime ID is not valid.");
 
@@ -526,6 +568,82 @@ export default function AnimeWatchPage() {
         }
 
         setError(null);
+
+        if (
+            selectedProviderId === "anifam" ||
+            selectedProviderId === "castle" ||
+            selectedProviderId === "moviebox"
+        ) {
+            const isCastle = selectedProviderId === "castle";
+            const isMovieBox = selectedProviderId === "moviebox";
+            if (
+                (isCastle && !castleEnabled) ||
+                (isMovieBox && !movieboxEnabled) ||
+                (!isCastle && !isMovieBox && !anifamEnabled)
+            ) {
+                setSelectedProviderId("megaplay");
+                return;
+            }
+
+            clearAnimePlayerRequest();
+            setPlayer(null);
+
+            const controller = new AbortController();
+            setAnifamResolved(null);
+            setAnifamError(null);
+            setAnifamLoading(true);
+
+            const resolverPromise = isMovieBox
+                ? resolveMovieBoxAnimeEpisode({
+                    anilistId: animeId,
+                    season,
+                    episode,
+                    signal: controller.signal,
+                })
+                : isCastle
+                    ? resolveCastleAnimeEpisode({
+                        anilistId: animeId,
+                        season,
+                        episode,
+                        language,
+                        signal: controller.signal,
+                    })
+                    : resolveAniFamEpisode({
+                        anilistId: animeId,
+                        episode,
+                        language,
+                        signal: controller.signal,
+                    });
+
+            resolverPromise
+                .then((resolved) => {
+                    if (controller.signal.aborted) return;
+                    setAnifamResolved(resolved);
+                    setAnifamLoading(false);
+                })
+                .catch((err: unknown) => {
+                    if (controller.signal.aborted) return;
+                    const label = isMovieBox
+                        ? "MovieBox"
+                        : isCastle
+                            ? "Castle"
+                            : "AniFam";
+                    const message =
+                        err instanceof Error && err.message
+                            ? err.message
+                            : `${label} declined to cooperate.`;
+                    setAnifamError(message);
+                    setAnifamLoading(false);
+                });
+
+            return () => {
+                controller.abort();
+            };
+        }
+
+        setAnifamResolved(null);
+        setAnifamError(null);
+        setAnifamLoading(false);
 
         const result = buildAnimePlayerUrl(
             {
@@ -582,6 +700,10 @@ export default function AnimeWatchPage() {
         validAnimeId,
         progressReady,
         resumeAt,
+        anifamEnabled,
+        castleEnabled,
+        movieboxEnabled,
+        anifamRetryToken,
     ]);
 
     /*
@@ -640,7 +762,7 @@ export default function AnimeWatchPage() {
     */
 
     function changeProvider(
-        providerId: AnimePlayerProviderId
+        providerId: WatchProviderId
     ) {
         if (providerId === selectedProviderId) {
             return;
@@ -654,6 +776,79 @@ export default function AnimeWatchPage() {
         setResumeAt(lastKnownTimeRef.current);
 
         setSelectedProviderId(providerId);
+    }
+
+    async function handleAnyFilmEvent(
+        event: AnyFilmPlaybackEvent
+    ) {
+        if (
+            event.anilistId !== animeId ||
+            event.episode !== episode
+        ) {
+            return;
+        }
+
+        const currentTime = Math.max(
+            0,
+            Number(event.currentTime) || 0
+        );
+
+        const duration = Math.max(
+            0,
+            Number(event.duration) || 0
+        );
+
+        if (currentTime > 0) {
+            lastKnownTimeRef.current = currentTime;
+        }
+
+        if (duration > 0) {
+            lastKnownDurationRef.current = duration;
+        }
+
+        if (
+            event.status === "timeupdate" ||
+            event.status === "playing" ||
+            event.status === "seeked" ||
+            event.status === "paused"
+        ) {
+            const now = Date.now();
+
+            const shouldSaveImmediately =
+                event.status === "paused" ||
+                event.status === "seeked";
+
+            const shouldSavePeriodically =
+                now - lastProgressSaveRef.current >=
+                PROGRESS_SAVE_INTERVAL;
+
+            if (
+                shouldSaveImmediately ||
+                shouldSavePeriodically
+            ) {
+                lastProgressSaveRef.current = now;
+
+                await saveAnimeProgress(
+                    currentTime,
+                    duration
+                );
+            }
+        }
+
+        if (
+            event.status === "completed" &&
+            !completionHandledRef.current
+        ) {
+            completionHandledRef.current = true;
+
+            await saveAnimeProgress(
+                currentTime,
+                duration,
+                true
+            );
+
+            changeEpisode(episode + 1);
+        }
     }
 
     /*
@@ -805,7 +1000,91 @@ console.log("[EXPECTED]", {
             </div>
 
             <section className="anime-watch-page__player">
-                {player ? (
+                {(selectedProviderId === "anifam" && anifamEnabled) ||
+                (selectedProviderId === "castle" && castleEnabled) ||
+                (selectedProviderId === "moviebox" && movieboxEnabled) ? (
+                    anifamResolved ? (
+                        selectedProviderId === "moviebox" ? (
+                            <AnyFilmMp4Player
+                                key={`moviebox:${anifamResolved.externalId}:${anifamResolved.season ?? 0}:${anifamResolved.episode}`}
+                                sources={anifamResolved.sources}
+                                initialSourceId={anifamResolved.selectedSource.sourceId}
+                                anilistId={animeId}
+                                episode={episode}
+                                eyebrow={`EP ${String(episode).padStart(2, "0")}`}
+                                title={`${anifamResolved.matchedTitle} · Episode ${episode}`}
+                                startAt={resumeAt}
+                                onEvent={handleAnyFilmEvent}
+                                onFallbackRequested={() =>
+                                    changeProvider(
+                                        anifamEnabled
+                                            ? "anifam"
+                                            : castleEnabled
+                                                ? "castle"
+                                                : "megaplay"
+                                    )
+                                }
+                            />
+                        ) : (
+                            <AnyFilmHlsPlayer
+                                key={`${anifamResolved.selectedSource.sourceId}:${anifamResolved.selectedSource.streamUrl}`}
+                                source={anifamResolved.selectedSource}
+                                anilistId={animeId}
+                                episode={episode}
+                                title={`${anifamResolved.matchedTitle} · Episode ${episode}`}
+                                startAt={resumeAt}
+                                onEvent={handleAnyFilmEvent}
+                                onFallbackRequested={() =>
+                                    changeProvider(
+                                        selectedProviderId === "castle" && anifamEnabled
+                                            ? "anifam"
+                                            : "megaplay"
+                                    )
+                                }
+                            />
+                        )
+                    ) : anifamError ? (
+                        <div className="anime-watch-page__player-state anime-watch-page__anifam-state">
+                            <span className="anime-watch-page__signal">
+                                FEED // UNAVAILABLE
+                            </span>
+                            <p>{anifamError}</p>
+                            <div className="anime-watch-page__anifam-actions">
+                                <button
+                                    type="button"
+                                    onClick={() => setAnifamRetryToken((n) => n + 1)}
+                                >
+                                    Retry{" "}
+                                    {selectedProviderId === "moviebox"
+                                        ? "MovieBox"
+                                        : selectedProviderId === "castle"
+                                            ? "Castle"
+                                            : "AniFam"}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => changeProvider("megaplay")}
+                                >
+                                    Switch to MegaPlay
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="anime-watch-page__player-state">
+                            <span>
+                                {anifamLoading
+                                    ? `Locating the ${
+                                        selectedProviderId === "moviebox"
+                                            ? "MovieBox"
+                                            : selectedProviderId === "castle"
+                                                ? "Castle"
+                                                : "AniFam"
+                                    } feed...`
+                                    : "Restoring your place..."}
+                            </span>
+                        </div>
+                    )
+                ) : player ? (
                     <AnimeVideoPlayer
                         key={`${selectedProviderId}:${player.url}`}
                         url={player.url}
@@ -842,9 +1121,9 @@ console.log("[EXPECTED]", {
                     </button>
 
                     <div className="anime-watch-page__episode">
-                        <span>EPISODE</span>
+                        <span>EP</span>
 
-                        <strong>{episode}</strong>
+                        <strong>{String(episode).padStart(2, "0")}</strong>
                     </div>
 
                     <button
@@ -974,6 +1253,54 @@ console.log("[EXPECTED]", {
                         >
                             frameXTV
                         </button>
+
+                        {anifamEnabled && (
+                            <button
+                                type="button"
+                                className={
+                                    selectedProviderId === "anifam"
+                                        ? "active"
+                                        : ""
+                                }
+                                onClick={() =>
+                                    changeProvider("anifam")
+                                }
+                            >
+                                AniFam
+                            </button>
+                        )}
+
+                        {castleEnabled && (
+                            <button
+                                type="button"
+                                className={
+                                    selectedProviderId === "castle"
+                                        ? "active"
+                                        : ""
+                                }
+                                onClick={() =>
+                                    changeProvider("castle")
+                                }
+                            >
+                                Castle
+                            </button>
+                        )}
+
+                        {movieboxEnabled && (
+                            <button
+                                type="button"
+                                className={
+                                    selectedProviderId === "moviebox"
+                                        ? "active"
+                                        : ""
+                                }
+                                onClick={() =>
+                                    changeProvider("moviebox")
+                                }
+                            >
+                                MovieBox
+                            </button>
+                        )}
                     </div>
                 </div>
             </section>

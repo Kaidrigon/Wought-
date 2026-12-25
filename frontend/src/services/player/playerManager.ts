@@ -1,4 +1,5 @@
 import type {
+    PlayerCandidate,
     PlayerOptions,
     PlayerRequest,
     VideoProvider,
@@ -19,8 +20,7 @@ const providers: VideoProvider[] = [
     vidnestProvider,
     vidlyProvider,
 ].sort(
-    (a, b) =>
-        b.priority - a.priority
+    (a, b) => b.priority - a.priority
 );
 
 function buildProviderUrl(
@@ -28,44 +28,110 @@ function buildProviderUrl(
     request: PlayerRequest,
     options: PlayerOptions
 ): string | null {
-
     const providerBaseUrl =
-        options.providerBaseUrls?.[
-            provider.id
-        ];
+        options.providerBaseUrls?.[provider.id];
 
-    return provider.buildUrl(
-        request,
-        {
-            ...options,
+    try {
+        return provider.buildUrl(
+            request,
+            {
+                ...options,
+                baseUrl:
+                    providerBaseUrl ??
+                    options.baseUrl,
+            }
+        );
+    } catch (error) {
+        console.warn(
+            `[Wought+ Player] ${provider.name} could not build a URL.`,
+            error
+        );
 
-            baseUrl:
-                providerBaseUrl ??
-                options.baseUrl,
-        }
-    );
+        return null;
+    }
 }
 
+/**
+ * Returns every registered provider.
+ * A copy is returned so callers cannot mutate the registry.
+ */
+export function getRegisteredProviders(): VideoProvider[] {
+    return [...providers];
+}
+
+/**
+ * Returns providers that support the requested media.
+ */
 export function getProviderCandidates(
     request: PlayerRequest
 ): VideoProvider[] {
-
-    return providers.filter(
-        (provider) =>
-            provider.supports(request)
-    );
+    return providers.filter((provider) => {
+        try {
+            return provider.supports(request);
+        } catch {
+            return false;
+        }
+    });
 }
 
+/**
+ * Builds URLs for every compatible provider.
+ *
+ * This only confirms that a provider can construct a URL.
+ * It does not confirm that the actual stream works.
+ */
+export function buildPlayerCandidates(
+    request: PlayerRequest,
+    options: PlayerOptions,
+    preferredProviderId?: string | null
+): PlayerCandidate[] {
+    const candidates = getProviderCandidates(request);
+
+    const orderedCandidates = [...candidates];
+
+    if (preferredProviderId) {
+        orderedCandidates.sort((a, b) => {
+            if (a.id === preferredProviderId) return -1;
+            if (b.id === preferredProviderId) return 1;
+
+            return b.priority - a.priority;
+        });
+    }
+
+    const results: PlayerCandidate[] = [];
+
+    for (const provider of orderedCandidates) {
+        const url = buildProviderUrl(
+            provider,
+            request,
+            options
+        );
+
+        if (!url) continue;
+
+        results.push({
+            provider,
+            url,
+        });
+    }
+
+    return results;
+}
+
+/**
+ * Selects the highest-priority compatible provider.
+ */
 export function selectProvider(
     request: PlayerRequest
 ): VideoProvider | null {
-
-    const candidates =
-        getProviderCandidates(request);
-
-    return candidates[0] ?? null;
+    return getProviderCandidates(request)[0] ?? null;
 }
 
+/**
+ * Backwards-compatible single-provider resolver.
+ *
+ * Existing pages can continue using this function.
+ */
 export function buildPlayerUrl(
     request: PlayerRequest,
     options: PlayerOptions,
@@ -74,92 +140,34 @@ export function buildPlayerUrl(
     provider: VideoProvider;
     url: string;
 } | null {
+    const candidates = buildPlayerCandidates(
+        request,
+        options,
+        preferredProviderId
+    );
 
-    const candidates =
-        getProviderCandidates(request);
-
-    /*
-     * User-selected provider gets
-     * first attempt.
-     */
-    if (preferredProviderId) {
-
-        const preferredProvider =
-            candidates.find(
-                (provider) =>
-                    provider.id ===
-                    preferredProviderId
-            );
-
-        if (preferredProvider) {
-
-            const url =
-                buildProviderUrl(
-                    preferredProvider,
-                    request,
-                    options
-                );
-
-            if (url) {
-                return {
-                    provider:
-                        preferredProvider,
-                    url,
-                };
-            }
-        }
-    }
-
-    /*
-     * Otherwise / after failure:
-     * try providers in priority order.
-     */
-    for (
-        const provider of candidates
-    ) {
-
-        if (
-            provider.id ===
-            preferredProviderId
-        ) {
-            continue;
-        }
-
-        const url =
-            buildProviderUrl(
-                provider,
-                request,
-                options
-            );
-
-        if (url) {
-            return {
-                provider,
-                url,
-            };
-        }
-    }
-
-    return null;
+    return candidates[0] ?? null;
 }
 
+/**
+ * Parses messages from registered providers.
+ */
 export function parsePlayerEvent(
     event: MessageEvent
 ) {
+    for (const provider of providers) {
+        if (!provider.parseEvent) continue;
 
-    for (
-        const provider of providers
-    ) {
+        try {
+            const parsed = provider.parseEvent(event);
 
-        if (!provider.parseEvent) {
-            continue;
-        }
-
-        const parsed =
-            provider.parseEvent(event);
-
-        if (parsed) {
-            return parsed;
+            if (parsed) {
+                return parsed;
+            }
+        } catch {
+            // An invalid message from one provider
+            // must not prevent other providers
+            // from processing the event.
         }
     }
 
