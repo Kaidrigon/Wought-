@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import unittest
+from unittest.mock import patch
 from typing import Any
 
 import httpx
@@ -80,7 +82,9 @@ def _make_app(
 
 class AnivexaIntegrationTests(unittest.TestCase):
     def test_disabled_by_default_and_blocks_endpoints(self) -> None:
-        settings = AnivexaSettings(_env_file=None)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("ANIVEXA_")}
+        with patch.dict(os.environ, clean_env, clear=True):
+            settings = AnivexaSettings(_env_file=None)
         self.assertFalse(settings.enabled)
         self.assertEqual(len(settings.enabled_providers()), len(KNOWN_ANIVEXA_PROVIDERS))
 

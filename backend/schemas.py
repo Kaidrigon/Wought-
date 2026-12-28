@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Literal
 
 class RegisterRequest(BaseModel):
@@ -41,8 +41,8 @@ class OpeningSeenRequest(BaseModel):
     
 class RoastRequest(BaseModel):
 
-    description: str
+    description: str = Field(..., min_length=1, max_length=4000)
 
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=300)
 
-    media_type: str | None = None
+    media_type: str | None = Field(default=None, max_length=40)

@@ -1,6 +1,6 @@
 import random
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from typing import Any
 
@@ -97,6 +97,10 @@ def verify_password(
     )
 
 
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def create_access_token(
     data: dict,
     secret_key: str,
@@ -105,7 +109,7 @@ def create_access_token(
     to_encode = data.copy()
 
     expire = (
-        datetime.utcnow()
+        utc_now()
         + timedelta(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )

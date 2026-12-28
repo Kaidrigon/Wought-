@@ -11,7 +11,7 @@ from db import (
     users_collection,
 )
 from schemas import FavoriteRequest, LoginRequest, OpeningSeenRequest, ProgressRequest, RegisterRequest
-from utils import hash_password, normalize_mongo_docs, verify_password
+from utils import hash_password, normalize_mongo_docs, utc_now, verify_password
 
 router = APIRouter()
 
@@ -75,7 +75,7 @@ async def add_favorite(favorite: FavoriteRequest, current_user=Depends(get_curre
             "media_type": favorite.media_type,
             "title": favorite.title,
             "poster": favorite.poster,
-            "created_at": None,
+            "created_at": utc_now(),
         }
     )
     return {"message": "Added to favorites"}
@@ -161,7 +161,7 @@ async def save_progress(
                         "total_episodes": progress.total_episodes,
                         "current_time": 0,
                         "duration": 0,
-                        "updated_at": None,
+                        "updated_at": utc_now(),
                     }
                 },
                 upsert=True,
@@ -183,7 +183,7 @@ async def save_progress(
                     "poster": progress.poster,
                     "episode": progress.episode,
                     "season": progress.season,
-                    "completed_at": None,
+                    "completed_at": utc_now(),
                 }
             },
             upsert=True,
@@ -209,7 +209,7 @@ async def save_progress(
                 "episode": progress.episode,
                 "season": progress.season,
                 "total_episodes": progress.total_episodes,
-                "updated_at": None,
+                "updated_at": utc_now(),
             }
         },
         upsert=True,
@@ -279,7 +279,7 @@ async def has_opening_seen(media_type: str, media_id: str, current_user=Depends(
 async def mark_opening_seen(payload: OpeningSeenRequest, current_user=Depends(get_current_user)):
     await opening_seen_collection.update_one(
         {"user_id": current_user["_id"], "media_id": payload.media_id, "media_type": payload.media_type},
-        {"$set": {"title": payload.title, "seen_at": None}},
+        {"$set": {"title": payload.title, "seen_at": utc_now()}},
         upsert=True,
     )
     return {"message": "Opening marked as seen"}
