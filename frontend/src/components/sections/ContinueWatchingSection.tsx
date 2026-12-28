@@ -19,10 +19,11 @@ import type {
     ContinueWatchingItem,
 } from "../../types/continueWatching";
 
+import { getAuthToken, storage, STORAGE_KEYS } from "../../platform";
+
 import "./ContinueWatchingSection.css";
 
-const LOCAL_PROGRESS_PREFIX =
-    "wought:progress:";
+const LOCAL_PROGRESS_PREFIX = STORAGE_KEYS.CINEMA_PROGRESS_PREFIX;
 
 type LocalProgress = {
 
@@ -160,90 +161,65 @@ function readGuestProgress(): Array<{
         progress: LocalProgress;
     }> = [];
 
-    try {
+    for (const key of storage.keys()) {
+        const identity =
+            parseLocalProgressKey(
+                key
+            );
 
-        for (
-            let index = 0;
-            index < localStorage.length;
-            index++
-        ) {
-
-            const key =
-                localStorage.key(index);
-
-            if (!key) {
-                continue;
-            }
-
-            const identity =
-                parseLocalProgressKey(
-                    key
-                );
-
-            if (!identity) {
-                continue;
-            }
-
-            const raw =
-                localStorage.getItem(key);
-
-            if (!raw) {
-                continue;
-            }
-
-            try {
-
-                const parsed =
-                    JSON.parse(raw);
-
-                if (
-                    typeof parsed.currentTime !==
-                        "number" ||
-                    typeof parsed.duration !==
-                        "number" ||
-                    typeof parsed.updatedAt !==
-                        "number" ||
-                    parsed.duration <= 0
-                ) {
-                    continue;
-                }
-
-                const percent =
-                    getProgressPercent(
-                        parsed.currentTime,
-                        parsed.duration
-                    );
-
-                /*
-                 * WatchPage clears completed
-                 * progress, but this protects
-                 * the UI if something stale
-                 * remains in storage.
-                 */
-
-                if (percent >= 95) {
-                    continue;
-                }
-
-                results.push({
-                    ...identity,
-                    progress: {
-                        currentTime:
-                            parsed.currentTime,
-                        duration:
-                            parsed.duration,
-                        updatedAt:
-                            parsed.updatedAt,
-                    },
-                });
-
-            } catch {
-                continue;
-            }
+        if (!identity) {
+            continue;
         }
 
-    } catch {
-        return [];
+        const parsed = storage.getJson<Partial<LocalProgress> | null>(
+            key,
+            null
+        );
+
+        if (!parsed) {
+            continue;
+        }
+
+        if (
+            typeof parsed.currentTime !==
+                "number" ||
+            typeof parsed.duration !==
+                "number" ||
+            typeof parsed.updatedAt !==
+                "number" ||
+            parsed.duration <= 0
+        ) {
+            continue;
+        }
+
+        const percent =
+            getProgressPercent(
+                parsed.currentTime,
+                parsed.duration
+            );
+
+        /*
+         * WatchPage clears completed
+         * progress, but this protects
+         * the UI if something stale
+         * remains in storage.
+         */
+
+        if (percent >= 95) {
+            continue;
+        }
+
+        results.push({
+            ...identity,
+            progress: {
+                currentTime:
+                    parsed.currentTime,
+                duration:
+                    parsed.duration,
+                updatedAt:
+                    parsed.updatedAt,
+            },
+        });
     }
 
     return results;
@@ -665,10 +641,7 @@ export default function ContinueWatchingSection() {
 
                 try {
 
-                    const token =
-                        localStorage.getItem(
-                            "token"
-                        );
+                    const token = getAuthToken();
 
                     let nextItems:
                         ContinueWatchingItem[];

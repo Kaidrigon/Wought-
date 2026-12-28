@@ -4,8 +4,12 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App.tsx";
 
 import { ThemeProvider } from "./providers/ThemeProvider";
+import { initializeAndroidBridge } from "./platform";
 
 import "./styles/globals.css";
+
+// Safe no-op on web; wires native back button & status bar inside Capacitor Android.
+initializeAndroidBridge();
 
 createRoot(document.getElementById("root")!).render(
     <StrictMode>

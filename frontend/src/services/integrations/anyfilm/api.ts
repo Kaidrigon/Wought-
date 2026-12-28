@@ -1,4 +1,5 @@
 import { apiFetch } from "../../api/api";
+import { getAuthToken } from "../../../platform";
 import {
     ANYFILM_NAMESPACE,
     getAnyFilmApiBaseUrl,
@@ -34,7 +35,7 @@ async function anyfilmFetch(
         return apiFetch(endpoint, options);
     }
 
-    const token = localStorage.getItem("token");
+    const token = getAuthToken();
     const baseUrl = getAnyFilmApiBaseUrl();
 
     return fetch(`${baseUrl}${endpoint}`, {

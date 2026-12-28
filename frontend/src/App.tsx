@@ -11,6 +11,8 @@ import { useLocation } from "react-router-dom";
 
 import { Analytics } from "@vercel/analytics/react";
 
+import { isNativePlatform } from "./platform";
+
 import "./App.css";
 
 /*
@@ -94,7 +96,7 @@ export default function App() {
                 )}
             </Suspense>
 
-            <Analytics />
+            {!isNativePlatform() && <Analytics />}
         </>
     );
 }

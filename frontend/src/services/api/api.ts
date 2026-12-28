@@ -1,20 +1,13 @@
-export const API_BASE_URL =
-    "https://wought.onrender.com";
+import { getApiBaseUrl, getAuthToken } from "../../platform";
 
-function getToken() {
-
-    return localStorage.getItem(
-        "token"
-    );
-
-}
+export const API_BASE_URL = getApiBaseUrl();
 
 export async function apiFetch(
     endpoint: string,
     options: RequestInit = {}
 ) {
 
-    const token = getToken();
+    const token = getAuthToken();
 
     const response = await fetch(
         `${API_BASE_URL}${endpoint}`,

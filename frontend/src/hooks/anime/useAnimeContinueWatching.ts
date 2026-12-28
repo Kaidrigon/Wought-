@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { apiFetch } from "../../services/api/api";
+import { getAuthToken, storage, STORAGE_KEYS } from "../../platform";
 
-const ANIME_PROGRESS_STORAGE_KEY = "wought_anime_progress";
+const ANIME_PROGRESS_STORAGE_KEY = STORAGE_KEYS.ANIME_PROGRESS;
 const ANILIST_API_URL = "https://graphql.anilist.co";
 
 export type AnimeContinueWatchingItem = {
@@ -45,32 +46,17 @@ type AniListResponse = {
 type ProgressRecord = Omit<AnimeContinueWatchingItem, "percentage">;
 
 function readLocalProgress(): ProgressRecord[] {
-    try {
-        const stored = localStorage.getItem(
-            ANIME_PROGRESS_STORAGE_KEY
-        );
+    const parsed = storage.getJson<unknown>(ANIME_PROGRESS_STORAGE_KEY, []);
 
-        if (!stored) return [];
+    if (!Array.isArray(parsed)) return [];
 
-        const parsed = JSON.parse(stored);
-
-        if (!Array.isArray(parsed)) return [];
-
-        return parsed.filter(
-            (item): item is ProgressRecord =>
-                item &&
-                item.media_source === "anime" &&
-                item.media_type === "tv" &&
-                item.media_id !== undefined
-        );
-    } catch (error) {
-        console.warn(
-            "[ANIME CONTINUE WATCHING] Could not read local progress:",
-            error
-        );
-
-        return [];
-    }
+    return parsed.filter(
+        (item): item is ProgressRecord =>
+            Boolean(item) &&
+            item.media_source === "anime" &&
+            item.media_type === "tv" &&
+            item.media_id !== undefined
+    );
 }
 
 function getTimestamp(record: ProgressRecord): number {
@@ -191,7 +177,7 @@ export default function useAnimeContinueWatching() {
             const localRecords = readLocalProgress();
             let serverRecords: ProgressRecord[] = [];
 
-            const token = localStorage.getItem("token");
+            const token = getAuthToken();
 
             if (token) {
                 try {

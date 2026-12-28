@@ -2,13 +2,15 @@
 import { useNavigate } from "react-router-dom";
 import { LogOut, ShieldCheck, Settings } from "lucide-react";
 
+import { clearAuthToken } from "../platform";
+
 import "./SettingsPage.css";
 
 export default function SettingsPage() {
     const navigate = useNavigate();
 
     const handleLogout = () => {
-        localStorage.removeItem("token");
+        clearAuthToken();
 
         navigate("/login", {
             replace: true,

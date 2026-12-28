@@ -8,6 +8,7 @@ import AnimeContinueWatching from "../components/anime/continue-watching/AnimeCo
 import TrendingAnime from "../components/anime/trending/TrendingAnime";
 import NowAiringAnime from "../components/anime/now-airing/NowAiringAnime";
 import DonationJokeSection from "../components/sections/DonationJokeSection";
+import { CardRowSkeleton, HeroSkeleton } from "../components/ui/Skeleton";
 
 import "./AnimePage.css";
 
@@ -46,11 +47,11 @@ export default function AnimePage() {
     if (loading) {
         return (
             <main className="anime-home anime-home--loading">
-                <div className="anime-home__loader">
-                    <span className="anime-home__loader-mark">W+</span>
-                    <span>CONNECTING TO ANIMATION DIVISION</span>
-                    <div className="anime-home__loader-line" />
-                </div>
+                <HeroSkeleton
+                    variant="anime"
+                    label="CONNECTING TO ANIMATION DIVISION"
+                />
+                <CardRowSkeleton variant="anime" count={6} />
             </main>
         );
     }

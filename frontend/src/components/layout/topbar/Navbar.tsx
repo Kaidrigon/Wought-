@@ -4,15 +4,14 @@ import { NavLink } from "react-router-dom";
 import Logo from "../../ui/Logo";
 import NavigationLinks from "../../navigation/NavigationLinks";
 import { useTheme } from "../../../providers/ThemeProvider";
+import { getAuthToken } from "../../../platform";
 
 import "./Navbar.css";
 
 export default function Navbar() {
     const { section } = useTheme();
 
-    const isAuthenticated = Boolean(
-        localStorage.getItem("token")
-    );
+    const isAuthenticated = Boolean(getAuthToken());
 
     return (
         <header className="navbar">

@@ -66,8 +66,8 @@ import "./WatchPage.css";
  * =================================================
  */
 
-const API_BASE_URL =
-    "https://wought.onrender.com";
+import { API_BASE_URL } from "../services/api/api";
+import { getAuthToken } from "../platform";
 
 const FRAMEXTV_BASE_URL =
     import.meta.env.VITE_FRAMEXTV_BASE_URL ??
@@ -652,10 +652,7 @@ export default function WatchPage() {
                  * the Wought+ backend.
                  */
 
-                const token =
-                    localStorage.getItem(
-                        "token"
-                    );
+                const token = getAuthToken();
 
                 if (!token) {
                     return;

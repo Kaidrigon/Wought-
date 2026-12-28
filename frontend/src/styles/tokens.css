@@ -143,10 +143,17 @@
             var(--floating-spacing)
             + var(--topbar-height)
             + var(--space-sm)
+            + env(safe-area-inset-top)
         );
 
-        --safe-left: var(--layout-page-left-mobile);
-        --safe-right: var(--layout-page-right-mobile);
+        --safe-left: calc(
+            var(--layout-page-left-mobile)
+            + env(safe-area-inset-left)
+        );
+        --safe-right: calc(
+            var(--layout-page-right-mobile)
+            + env(safe-area-inset-right)
+        );
 
         --safe-bottom: calc(5.5rem + env(safe-area-inset-bottom));
 

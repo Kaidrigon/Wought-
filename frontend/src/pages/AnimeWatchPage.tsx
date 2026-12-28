@@ -62,6 +62,7 @@ import type {
 type WatchProviderId = AnimePlayerProviderId | "anifam" | "castle" | "moviebox" | "anivexa";
 
 import { apiFetch } from "../services/api/api";
+import { getAuthToken, storage, STORAGE_KEYS } from "../platform";
 
 import "./AnimeWatchPage.css";
 
@@ -110,7 +111,7 @@ type LocalAnimeProgress = AnimeProgressRecord & {
     saved_at: number;
 };
 
-const ANIME_PROGRESS_STORAGE_KEY = "wought_anime_progress";
+const ANIME_PROGRESS_STORAGE_KEY = STORAGE_KEYS.ANIME_PROGRESS;
 
 const PROGRESS_SAVE_INTERVAL = 15_000;
 
@@ -121,42 +122,27 @@ LOCAL STORAGE HELPERS
 */
 
 function getLocalAnimeProgress(): LocalAnimeProgress[] {
-    try {
-        const stored = localStorage.getItem(
-            ANIME_PROGRESS_STORAGE_KEY
-        );
-
-        if (!stored) return [];
-
-        const parsed = JSON.parse(stored);
-
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
+    const parsed = storage.getJson<unknown>(ANIME_PROGRESS_STORAGE_KEY, []);
+    return Array.isArray(parsed) ? (parsed as LocalAnimeProgress[]) : [];
 }
 
 function saveLocalAnimeProgress(
     progress: LocalAnimeProgress
 ) {
-    try {
-        const existing = getLocalAnimeProgress();
+    const existing = getLocalAnimeProgress();
 
-        const updated = existing.filter(
-            (item) => item.media_id !== progress.media_id
-        );
+    const updated = existing.filter(
+        (item) => item.media_id !== progress.media_id
+    );
 
-        updated.unshift(progress);
+    updated.unshift(progress);
 
-        localStorage.setItem(
-            ANIME_PROGRESS_STORAGE_KEY,
-            JSON.stringify(updated.slice(0, 50))
-        );
-    } catch (error) {
-        console.warn(
-            "Unable to save local anime progress:",
-            error
-        );
+    const saved = storage.setJson(
+        ANIME_PROGRESS_STORAGE_KEY,
+        updated.slice(0, 50)
+    );
+    if (!saved) {
+        console.warn("Unable to save local anime progress.");
     }
 }
 
@@ -421,7 +407,7 @@ export default function AnimeWatchPage() {
                 return;
             }
 
-            const token = localStorage.getItem("token");
+            const token = getAuthToken();
 
             let savedProgress: AnimeProgressRecord | null = null;
 
@@ -585,7 +571,7 @@ export default function AnimeWatchPage() {
             saveLocalAnimeProgress(progressRecord);
         }
 
-        const token = localStorage.getItem("token");
+        const token = getAuthToken();
 
         if (!token) return;
 

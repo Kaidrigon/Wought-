@@ -1,4 +1,6 @@
-const PROGRESS_PREFIX = "wought:progress";
+import { storage, STORAGE_KEYS } from "../../platform";
+
+const PROGRESS_PREFIX = STORAGE_KEYS.CINEMA_PROGRESS_PREFIX.replace(/:$/, "");
 
 export type LocalProgress = {
     currentTime: number;
@@ -37,28 +39,20 @@ function buildKey(
 export function getLocalProgress(
     identity: ProgressIdentity
 ): LocalProgress | null {
-    try {
-        const raw = localStorage.getItem(
-            buildKey(identity)
-        );
+    const parsed = storage.getJson<Partial<LocalProgress> | null>(
+        buildKey(identity),
+        null
+    );
 
-        if (!raw) {
-            return null;
-        }
-
-        const parsed = JSON.parse(raw);
-
-        if (
-            typeof parsed.currentTime !== "number" ||
-            typeof parsed.duration !== "number"
-        ) {
-            return null;
-        }
-
-        return parsed;
-    } catch {
+    if (
+        !parsed ||
+        typeof parsed.currentTime !== "number" ||
+        typeof parsed.duration !== "number"
+    ) {
         return null;
     }
+
+    return parsed as LocalProgress;
 }
 
 export function saveLocalProgress(
@@ -80,24 +74,11 @@ export function saveLocalProgress(
         updatedAt: Date.now(),
     };
 
-    try {
-        localStorage.setItem(
-            buildKey(identity),
-            JSON.stringify(progress)
-        );
-    } catch {
-        // Ignore storage failures.
-    }
+    storage.setJson(buildKey(identity), progress);
 }
 
 export function clearLocalProgress(
     identity: ProgressIdentity
 ): void {
-    try {
-        localStorage.removeItem(
-            buildKey(identity)
-        );
-    } catch {
-        // Ignore storage failures.
-    }
+    storage.removeItem(buildKey(identity));
 }

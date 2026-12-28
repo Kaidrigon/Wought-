@@ -1,7 +1,8 @@
 import { API_BASE_URL } from "../../api/api";
+import { storage, STORAGE_KEYS } from "../../../platform";
 
 export const ANIVEXA_NAMESPACE = "/integrations/anivexa";
-export const ANIVEXA_PROVIDER_STORAGE_KEY = "wought_anivexa_provider";
+export const ANIVEXA_PROVIDER_STORAGE_KEY = STORAGE_KEYS.ANIVEXA_PROVIDER;
 
 /**
  * Strictly opt-in feature flag for the Anivexa anime source integration.
@@ -35,20 +36,12 @@ export function getAnivexaApiBaseUrl(): string {
 }
 
 export function getRememberedAnivexaProvider(): string | null {
-    try {
-        const value = localStorage.getItem(ANIVEXA_PROVIDER_STORAGE_KEY);
-        return value && /^[a-z0-9-]+$/i.test(value) ? value.toLowerCase() : null;
-    } catch {
-        return null;
-    }
+    const value = storage.getItem(ANIVEXA_PROVIDER_STORAGE_KEY);
+    return value && /^[a-z0-9-]+$/i.test(value) ? value.toLowerCase() : null;
 }
 
 export function rememberAnivexaProvider(provider: string): void {
-    try {
-        if (/^[a-z0-9-]+$/i.test(provider)) {
-            localStorage.setItem(ANIVEXA_PROVIDER_STORAGE_KEY, provider.toLowerCase());
-        }
-    } catch {
-        // Ignore storage errors (private browsing, quota).
+    if (/^[a-z0-9-]+$/i.test(provider)) {
+        storage.setItem(ANIVEXA_PROVIDER_STORAGE_KEY, provider.toLowerCase());
     }
 }

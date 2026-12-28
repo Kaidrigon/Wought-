@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import type { DetailsData } from "../../types/details";
 import { TRAILER_BUTTON_LINES } from "../../data/trailerButtonLines";
 
+import { openExternalUrl } from "../../platform";
 import "./DetailHero.css";
 
 type DetailHeroProps = {
@@ -211,11 +212,7 @@ export default function DetailHero({
                             type="button"
                             className="detail-actions__trailer"
                             onClick={() => {
-                                window.open(
-                                    trailer,
-                                    "_blank",
-                                    "noopener,noreferrer"
-                                );
+                                void openExternalUrl(trailer);
                             }}
                         >
                             <ExternalLink size={15} />

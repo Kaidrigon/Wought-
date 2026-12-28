@@ -21,6 +21,7 @@ import type {
 } from "../types/details";
 import type { SeasonData } from "../types/seasons";
 import RecommendationSection from "./RecommendationSection";
+import { DetailPageSkeleton } from "../components/ui/Skeleton";
 import "./DetailPage.css";
 import "./DetailSeasonPage.css";
 
@@ -647,13 +648,10 @@ useEffect(() => {
     if (loading) {
         return (
             <main className={pageClass}>
-                <div className="detail-loading">
-                    <div className="detail-loading__orb" />
-
-                    <p>
-                        i am trying my best to load faster alright
-                    </p>
-                </div>
+                <DetailPageSkeleton
+                    variant={isAnime ? "anime" : "cinema"}
+                    statusMessage="i am trying my best to load faster alright"
+                />
             </main>
         );
     }

@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 
 import { API_BASE_URL } from "../services/api/api";
+import { setAuthToken } from "../platform";
 import AuthShell from "./auth/AuthShell";
 import AuthInput from "./auth/AuthInput";
 
@@ -67,7 +68,7 @@ export default function LoginPage() {
                 throw new Error("The server did not return an access token.");
             }
 
-            localStorage.setItem("token", data.access_token);
+            setAuthToken(data.access_token);
 
             navigate("/cinema", { replace: true });
         } catch (err) {
