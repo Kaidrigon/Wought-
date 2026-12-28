@@ -459,6 +459,108 @@
 }
 
 /* ================================
+   ANIVEXA SOURCE & EPISODE PANEL
+================================ */
+
+.anime-watch-page__anivexa-panel {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    margin-top: 0.65rem;
+    padding: 0.7rem 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    background: var(--color-surface);
+}
+
+@media (min-width: 769px) {
+    .anime-watch-page__anivexa-panel {
+        max-width: 84rem;
+        margin-inline: auto;
+    }
+}
+
+.anime-watch-page__anivexa-notice {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid rgba(245, 194, 107, 0.35);
+    border-radius: 3px;
+    background: rgba(245, 194, 107, 0.08);
+    color: #f5c26b;
+    font-family: var(--aw-mono);
+    font-size: 0.66rem;
+    letter-spacing: 0.02em;
+}
+
+.anime-watch-page__anivexa-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    color: var(--color-text-secondary);
+}
+
+.anime-watch-page__anivexa-row .anime-watch-page__provider-switch button:disabled {
+    opacity: 0.32;
+    cursor: not-allowed;
+}
+
+.anime-watch-page__anivexa-episodes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.35rem;
+    max-height: 14rem;
+    overflow-y: auto;
+    padding-right: 0.2rem;
+}
+
+.anime-watch-page__anivexa-episodes button {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 2.2rem;
+    padding: 0.35rem 0.55rem;
+    border: 1px solid var(--color-border);
+    border-radius: 3px;
+    background: var(--color-background);
+    color: var(--color-text-secondary);
+    font-family: var(--aw-mono);
+    font-size: 0.66rem;
+    text-align: left;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.anime-watch-page__anivexa-episodes button strong {
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.anime-watch-page__anivexa-episodes button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.anime-watch-page__anivexa-episodes button:hover {
+    background: var(--color-surface-hover);
+    border-color: var(--color-glass-border);
+    color: var(--color-text);
+}
+
+.anime-watch-page__anivexa-episodes button.active {
+    background: var(--color-accent-soft);
+    border-color: rgba(89, 231, 203, 0.55);
+    color: var(--color-accent);
+}
+
+.anime-watch-page__anivexa-episodes button.active strong {
+    color: var(--color-accent);
+}
+
+/* ================================
    REDUCED MOTION
 ================================ */
 

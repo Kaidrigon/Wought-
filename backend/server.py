@@ -44,6 +44,13 @@ try:
 except Exception:
     logger.exception("Optional AnyFilm integrations router failed to initialize; continuing without it.")
 
+try:
+    from integrations.anivexa import router as anivexa_router
+
+    app.include_router(anivexa_router.router)
+except Exception:
+    logger.exception("Optional Anivexa integrations router failed to initialize; continuing without it.")
+
 
 if __name__ == "__main__":
     uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=True)
