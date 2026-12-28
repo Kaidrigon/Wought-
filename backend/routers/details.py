@@ -476,6 +476,7 @@ async def get_anime(anime_id: int):
     data = await fetch_anilist_json(
         query,
         {"id": anime_id},
+        category="details",
     )
 
     anime = (

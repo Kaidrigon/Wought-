@@ -61,10 +61,12 @@ class MilestoneATimestampTests(unittest.IsolatedAsyncioTestCase):
         favorites.insert_one = AsyncMock()
 
         progress = MagicMock()
+        progress.find_one = AsyncMock(return_value=None)
         progress.update_one = AsyncMock()
         progress.delete_one = AsyncMock()
 
         history = MagicMock()
+        history.find_one = AsyncMock(return_value=None)
         history.update_one = AsyncMock()
 
         opening_seen = MagicMock()

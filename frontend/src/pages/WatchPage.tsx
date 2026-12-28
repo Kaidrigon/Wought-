@@ -20,17 +20,6 @@ import {
 } from "../providers/ThemeProvider";
 
 import VideoPlayer from "../components/player/VideoPlayer";
-import AnyFilmHlsPlayer from "../components/player/AnyFilmHlsPlayer";
-import AnyFilmMp4Player from "../components/player/AnyFilmMp4Player";
-
-import {
-    isAnyFilmCastleEnabled,
-    isAnyFilmMovieBoxEnabled,
-    resolveCastleCinemaTitle,
-    resolveMovieBoxCinemaTitle,
-    type AnyFilmPlaybackEvent,
-    type AnyFilmResolvedEpisode,
-} from "../services/integrations/anyfilm";
 
 import {
     getDetails,
@@ -99,7 +88,7 @@ const VIDLY_BASE_URL =
  * =================================================
  */
 
-type CinemaProviderId = PlayerProviderId | "castle" | "moviebox";
+type CinemaProviderId = PlayerProviderId;
 
 export default function WatchPage() {
     const {
@@ -224,35 +213,12 @@ export default function WatchPage() {
      * CinemaOS, frameXTV and VidSrc.
      */
 
-    const castleEnabled = isAnyFilmCastleEnabled();
-    const movieboxEnabled = isAnyFilmMovieBoxEnabled();
-
     const [
         selectedProviderId,
         setSelectedProviderId,
     ] = useState<CinemaProviderId>(
         "cinemaos"
     );
-
-    const [
-        castleResolved,
-        setCastleResolved,
-    ] = useState<AnyFilmResolvedEpisode | null>(null);
-
-    const [
-        castleLoading,
-        setCastleLoading,
-    ] = useState(false);
-
-    const [
-        castleError,
-        setCastleError,
-    ] = useState<string | null>(null);
-
-    const [
-        castleRetryToken,
-        setCastleRetryToken,
-    ] = useState(0);
 
 
     /*
@@ -468,7 +434,7 @@ export default function WatchPage() {
      */
 
     const player = useMemo(() => {
-        if (!playerRequest || selectedProviderId === "castle" || selectedProviderId === "moviebox") {
+        if (!playerRequest) {
             return null;
         }
 
@@ -509,85 +475,6 @@ export default function WatchPage() {
         playerRequest,
         selectedProviderId,
         mediaType,
-    ]);
-
-    useEffect(() => {
-        if (selectedProviderId !== "castle" && selectedProviderId !== "moviebox") {
-            setCastleResolved(null);
-            setCastleError(null);
-            setCastleLoading(false);
-            return;
-        }
-        const isMovieBox = selectedProviderId === "moviebox";
-        if ((isMovieBox && !movieboxEnabled) || (!isMovieBox && !castleEnabled)) {
-            setSelectedProviderId("cinemaos");
-            return;
-        }
-        if (!validMediaId || !validEpisode || isAnime || !data) {
-            return;
-        }
-
-        const releaseYearMatch = (data.release_date || data.first_air_date || "").match(/^(\d{4})/);
-        const releaseYear = releaseYearMatch ? Number(releaseYearMatch[1]) : null;
-        const controller = new AbortController();
-        setCastleResolved(null);
-        setCastleError(null);
-        setCastleLoading(true);
-
-        const resolverPromise = isMovieBox
-            ? resolveMovieBoxCinemaTitle({
-                tmdbId: numericMediaId,
-                mediaType,
-                title: data.title,
-                year: data.year ?? releaseYear,
-                season: mediaType === "tv" ? (numericSeason ?? 1) : 0,
-                episode: mediaType === "tv" ? (numericEpisode ?? 1) : 0,
-                signal: controller.signal,
-            })
-            : resolveCastleCinemaTitle({
-                tmdbId: numericMediaId,
-                mediaType,
-                title: data.title,
-                year: data.year ?? releaseYear,
-                season: mediaType === "tv" ? (numericSeason ?? 1) : 1,
-                episode: mediaType === "tv" ? (numericEpisode ?? 1) : 1,
-                signal: controller.signal,
-            });
-
-        resolverPromise
-            .then((resolved) => {
-                if (controller.signal.aborted) return;
-                setCastleResolved(resolved);
-                setCastleLoading(false);
-            })
-            .catch((err: unknown) => {
-                if (controller.signal.aborted) return;
-                setCastleError(
-                    err instanceof Error && err.message
-                        ? err.message
-                        : isMovieBox
-                            ? "MovieBox declined to cooperate."
-                            : "Castle declined to cooperate."
-                );
-                setCastleLoading(false);
-            });
-
-        return () => {
-            controller.abort();
-        };
-    }, [
-        selectedProviderId,
-        castleEnabled,
-        movieboxEnabled,
-        validMediaId,
-        validEpisode,
-        isAnime,
-        data,
-        numericMediaId,
-        mediaType,
-        numericSeason,
-        numericEpisode,
-        castleRetryToken,
     ]);
 
 
@@ -866,29 +753,6 @@ export default function WatchPage() {
         );
 
 
-    const handleCastleEvent = useCallback(
-        (event: AnyFilmPlaybackEvent) => {
-            if (event.status === "playing") {
-                void persistProgress(event.currentTime, event.duration);
-                return;
-            }
-            if (event.status === "paused" || event.status === "seeked") {
-                void persistProgress(event.currentTime, event.duration, true);
-                return;
-            }
-            if (event.status === "completed") {
-                clearLocalProgress({
-                    mediaType,
-                    mediaId: numericMediaId,
-                    season: mediaType === "tv" ? numericSeason : null,
-                    episode: mediaType === "tv" ? numericEpisode : null,
-                });
-                void persistProgress(event.duration, event.duration, true);
-            }
-        },
-        [mediaType, numericMediaId, numericSeason, numericEpisode, persistProgress]
-    );
-
     /*
      * =================================================
      * BACK NAVIGATION
@@ -936,9 +800,7 @@ export default function WatchPage() {
     if (
         error ||
         !data ||
-        (selectedProviderId !== "castle" &&
-            selectedProviderId !== "moviebox" &&
-            !player)
+        !player
     ) {
         return (
             <div className="watch-page watch-page--state">
@@ -1014,69 +876,7 @@ export default function WatchPage() {
             <main className="watch-page__player">
 
                 
-{(selectedProviderId === "castle" && castleEnabled) ||
-(selectedProviderId === "moviebox" && movieboxEnabled) ? (
-    castleResolved ? (
-        selectedProviderId === "moviebox" ? (
-            <AnyFilmMp4Player
-                key={`moviebox:${castleResolved.externalId}:${castleResolved.season ?? 0}:${castleResolved.episode}`}
-                sources={castleResolved.sources}
-                initialSourceId={castleResolved.selectedSource.sourceId}
-                anilistId={numericMediaId}
-                episode={mediaType === "tv" ? (numericEpisode ?? 1) : 1}
-                eyebrow={episodeLabel ?? undefined}
-                title={displayTitle}
-                startAt={resumeTime}
-                onEvent={handleCastleEvent}
-                onFallbackRequested={() =>
-                    setSelectedProviderId(castleEnabled ? "castle" : "cinemaos")
-                }
-            />
-        ) : (
-            <AnyFilmHlsPlayer
-                key={`${castleResolved.selectedSource.sourceId}:${castleResolved.selectedSource.streamUrl}`}
-                source={castleResolved.selectedSource}
-                anilistId={numericMediaId}
-                episode={mediaType === "tv" ? (numericEpisode ?? 1) : 1}
-                title={
-                    episodeLabel
-                        ? `${displayTitle} — ${episodeLabel}`
-                        : displayTitle
-                }
-                startAt={resumeTime}
-                onEvent={handleCastleEvent}
-                onFallbackRequested={() => setSelectedProviderId("cinemaos")}
-            />
-        )
-    ) : castleError ? (
-        <div className="watch-page__castle-state">
-            <span className="watch-page__castle-signal">FEED // UNAVAILABLE</span>
-            <p>{castleError}</p>
-            <div className="watch-page__castle-actions">
-                <button
-                    type="button"
-                    onClick={() => setCastleRetryToken((n) => n + 1)}
-                >
-                    Retry {selectedProviderId === "moviebox" ? "MovieBox" : "Castle"}
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setSelectedProviderId("cinemaos")}
-                >
-                    Switch to CinemaOS
-                </button>
-            </div>
-        </div>
-    ) : (
-        <div className="watch-page__castle-state">
-            <span>
-                {castleLoading
-                    ? `Locating the ${selectedProviderId === "moviebox" ? "MovieBox" : "Castle"} feed...`
-                    : `Preparing ${selectedProviderId === "moviebox" ? "MovieBox" : "Castle"} stream...`}
-            </span>
-        </div>
-    )
-) : player ? (
+{player ? (
 <VideoPlayer
     key={`${player.provider.id}:${player.url}`}
     url={player.url}
@@ -1189,38 +989,6 @@ export default function WatchPage() {
                         >
                             VidSrc
                         </button>
-
-                        {castleEnabled && (
-                            <button
-                                type="button"
-                                className={`watch-page__provider-button ${
-                                    selectedProviderId === "castle"
-                                        ? "watch-page__provider-button--active"
-                                        : ""
-                                }`}
-                                onClick={() =>
-                                    setSelectedProviderId("castle")
-                                }
-                            >
-                                Castle
-                            </button>
-                        )}
-
-                        {movieboxEnabled && (
-                            <button
-                                type="button"
-                                className={`watch-page__provider-button ${
-                                    selectedProviderId === "moviebox"
-                                        ? "watch-page__provider-button--active"
-                                        : ""
-                                }`}
-                                onClick={() =>
-                                    setSelectedProviderId("moviebox")
-                                }
-                            >
-                                MovieBox
-                            </button>
-                        )}
 
                     </div>
 

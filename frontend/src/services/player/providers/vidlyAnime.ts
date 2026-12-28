@@ -6,7 +6,20 @@ import type {
     AnimeVideoProvider,
 } from "../animeTypes";
 
-const VIDLY_ORIGIN = "https://vidly.pro";
+const DEFAULT_VIDLY_ORIGIN = "https://vidly.fun";
+let activeVidlyOrigin: string = DEFAULT_VIDLY_ORIGIN;
+
+function extractOrigin(baseUrl: string): string | null {
+    try {
+        const parsed = new URL(baseUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return null;
+        }
+        return parsed.origin;
+    } catch {
+        return null;
+    }
+}
 
 function cleanBaseUrl(baseUrl: string): string {
     return baseUrl.replace(/\/+$/, "");
@@ -95,6 +108,11 @@ export const vidlyAnimeProvider: AnimeVideoProvider = {
         }
 
         const baseUrl = cleanBaseUrl(options.baseUrl);
+        const configuredOrigin = extractOrigin(baseUrl);
+        if (!configuredOrigin) {
+            return null;
+        }
+        activeVidlyOrigin = configuredOrigin;
 
         const language =
             request.language ??
@@ -112,7 +130,7 @@ export const vidlyAnimeProvider: AnimeVideoProvider = {
     parseEvent(
         event: MessageEvent
     ): AnimePlayerEvent | null {
-        if (event.origin !== VIDLY_ORIGIN) {
+        if (event.origin !== activeVidlyOrigin) {
             return null;
         }
 

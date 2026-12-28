@@ -206,6 +206,7 @@ async def search_anime(
             "search": title.strip(),
             "page": page,
         },
+        category="search",
     )
 
     media_list = (
@@ -543,6 +544,7 @@ async def discover_anime(
             "genres": [genre] if genre else None,
             "sort": [selected_sort],
         },
+        category="discover",
     )
 
     page_data = (
@@ -790,7 +792,7 @@ async def trending_anime(page: int = 1):
     }
     """
 
-    data = await fetch_anilist_json(query, {"page": page})
+    data = await fetch_anilist_json(query, {"page": page}, category="trending")
     media_list = data.get("data", {}).get("Page", {}).get("media", [])
 
     return [
@@ -870,25 +872,11 @@ async def now_airing_anime(page: int = 1):
     """
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(
-                ANILIST_API_URL,
-                json={
-                    "query": query,
-                    "variables": {
-                        "page": page
-                    }
-                }
-            )
-
-            response.raise_for_status()
-            payload = response.json()
-
-        if "errors" in payload:
-            raise HTTPException(
-                status_code=502,
-                detail="AniList returned an error."
-            )
+        payload = await fetch_anilist_json(
+            query,
+            {"page": page},
+            category="now_airing",
+        )
 
         page_data = payload["data"]["Page"]
 

@@ -1,4 +1,11 @@
 include ':app'
+include ':engine-core'
+include ':engine-net'
+include ':provider-anifam'
+include ':provider-kaa'
+include ':provider-anizone'
+include ':provider-animeheaven'
+include ':player-media3'
 include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 

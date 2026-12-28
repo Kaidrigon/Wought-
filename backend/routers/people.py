@@ -80,7 +80,8 @@ async def get_anime_person(person_id: int):
         query,
         {
             "id": person_id
-        }
+        },
+        category="person",
     )
 
     staff = (

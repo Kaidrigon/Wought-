@@ -80,7 +80,7 @@ async def anime_recommendations(anime_id: int):
         }
     }
     """
-    data = await fetch_anilist_json(query, {"id": anime_id})
+    data = await fetch_anilist_json(query, {"id": anime_id}, category="recommendations")
     nodes = data.get("data", {}).get("Media", {}).get("recommendations", {}).get("nodes", [])
     return [
         {

@@ -574,87 +574,14 @@ async def fetch_anilist_json(
     query: str,
     variables: dict[str, Any] | None = None,
     timeout: float = 20.0,
+    category: str = "default",
 ) -> dict[str, Any]:
+    from anilist_client import default_anilist_client
 
-    headers = get_anilist_headers()
-
-    async with httpx.AsyncClient(
-        timeout=timeout
-    ) as http_client:
-
-        try:
-
-            response = await http_client.post(
-                "https://graphql.anilist.co",
-                json={
-                    "query": query,
-                    "variables": variables or {},
-                },
-                headers=headers,
-            )
-
-        except httpx.TimeoutException:
-
-            raise HTTPException(
-                status_code=504,
-                detail=(
-                    "AniList is taking too long "
-                    "to respond."
-                ),
-            )
-
-        except httpx.HTTPError:
-
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "AniList is temporarily "
-                    "unavailable."
-                ),
-            )
-
-    if response.is_success:
-
-        return response.json()
-
-    try:
-
-        error_data = response.json()
-
-    except Exception:
-
-        error_data = None
-
-    print("========================================")
-    print(
-        "ANILIST STATUS:",
-        response.status_code,
-    )
-    print(
-        "ANILIST BODY:",
-        response.text,
-    )
-    print("========================================")
-
-    message = (
-        error_data
-        .get(
-            "errors",
-            [{}],
-        )[0]
-        .get("message")
-        if isinstance(
-            error_data,
-            dict,
-        )
-        else None
-    )
-
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            message
-            or "AniList is temporarily "
-            "unavailable."
-        ),
+    return await default_anilist_client.fetch(
+        query,
+        variables,
+        headers=get_anilist_headers(),
+        timeout=timeout,
+        category=category,
     )

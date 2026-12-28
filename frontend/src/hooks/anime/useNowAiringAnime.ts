@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 
 import { apiFetch } from "../../services/api/api";
+import { anilistRequestManager } from "../../services/api/anilistRequestManager";
 
 export interface NowAiringAnimeData {
     anilist_id: number;
@@ -47,15 +48,11 @@ export default function useNowAiringAnime(): UseNowAiringAnimeReturn {
                 setLoading(true);
                 setError(null);
 
-                const response = await apiFetch("/now-airing/anime?page=1");
-
-                if (!response.ok) {
-                    throw new Error(
-                        `Failed to fetch now airing anime (${response.status})`
-                    );
-                }
-
-                const data: NowAiringAnimeResponse = await response.json();
+                const data = await anilistRequestManager.run<NowAiringAnimeResponse>(
+                    "now_airing",
+                    "/now-airing/anime?page=1",
+                    () => apiFetch("/now-airing/anime?page=1")
+                );
 
                 if (!data || !Array.isArray(data.results)) {
                     throw new Error("Unexpected now airing anime response.");

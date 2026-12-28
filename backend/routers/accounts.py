@@ -10,6 +10,13 @@ from db import (
     progress_collection,
     users_collection,
 )
+from progress_sync import (
+    apply_legacy_history_completion,
+    apply_progress_event,
+    filter_history_for_pending_resets,
+    repair_pending_history_mirrors,
+    tombstone_history_item,
+)
 from schemas import FavoriteRequest, LoginRequest, OpeningSeenRequest, ProgressRequest, RegisterRequest
 from utils import hash_password, normalize_mongo_docs, utc_now, verify_password
 
@@ -107,6 +114,15 @@ async def save_progress(
     progress: ProgressRequest,
     current_user=Depends(get_current_user),
 ):
+    # Step 1.2A evented sync path (opt-in via event_id; fully backward-compatible).
+    if progress.event_id is not None:
+        return await apply_progress_event(
+            progress_col=progress_collection,
+            history_col=history_collection,
+            user_id=current_user["_id"],
+            progress=progress,
+        )
+
     progress_percent = (
         progress.current_time / progress.duration
         if progress.duration > 0
@@ -173,23 +189,25 @@ async def save_progress(
             }
 
         # Movies, cinema episodes, and final anime episodes go to history.
-        await history_collection.update_one(
-            identity,
-            {
-                "$set": {
-                    "media_type": progress.media_type,
-                    "media_source": progress.media_source,
-                    "title": progress.title,
-                    "poster": progress.poster,
-                    "episode": progress.episode,
-                    "season": progress.season,
-                    "completed_at": utc_now(),
-                }
+        # Protect any newer reset/deletion tombstone from being overwritten.
+        history_written = await apply_legacy_history_completion(
+            progress_col=progress_collection,
+            history_col=history_collection,
+            identity=identity,
+            history_fields={
+                "media_type": progress.media_type,
+                "media_source": progress.media_source,
+                "title": progress.title,
+                "poster": progress.poster,
+                "episode": progress.episode,
+                "season": progress.season,
+                "completed_at": utc_now(),
             },
-            upsert=True,
         )
-
-        await progress_collection.delete_one(identity)
+        if not history_written:
+            return {
+                "message": "Completion skipped; newer reset tombstone preserved."
+            }
 
         return {
             "message": "Content added to Watch History."
@@ -225,6 +243,7 @@ async def get_progress(
 ):
     query = {
         "user_id": current_user["_id"],
+        "completed": {"$ne": True},
     }
 
     if media_source == "anime":
@@ -243,13 +262,29 @@ async def get_progress(
 
     return normalize_mongo_docs(progress)
 
+_INTERNAL_HISTORY_FIELDS = (
+    "deleted",
+    "reset_at",
+    "record_epoch",
+    "server_version",
+    "last_applied_event_id",
+)
+
+
 @router.get("/history")
 async def get_history(
     media_source: Literal["anime", "cinema"] | None = None,
     current_user=Depends(get_current_user),
 ):
+    await repair_pending_history_mirrors(
+        progress_collection,
+        history_collection,
+        current_user["_id"],
+    )
+
     query = {
         "user_id": current_user["_id"],
+        "deleted": {"$ne": True},
     }
 
     if media_source == "anime":
@@ -265,7 +300,17 @@ async def get_history(
         query
     ).sort("completed_at", -1).to_list(length=100)
 
-    return normalize_mongo_docs(history)
+    history = await filter_history_for_pending_resets(
+        progress_collection,
+        current_user["_id"],
+        history,
+    )
+
+    docs = normalize_mongo_docs(history)
+    for doc in docs:
+        for field in _INTERNAL_HISTORY_FIELDS:
+            doc.pop(field, None)
+    return docs
 
 @router.get("/opening/seen/{media_type}/{media_id}")
 async def has_opening_seen(media_type: str, media_id: str, current_user=Depends(get_current_user)):
@@ -287,7 +332,12 @@ async def mark_opening_seen(payload: OpeningSeenRequest, current_user=Depends(ge
 
 @router.delete("/history/{media_id}")
 async def delete_history(media_id: str, current_user=Depends(get_current_user)):
-    result = await history_collection.delete_one({"user_id": current_user["_id"], "media_id": media_id})
-    if result.deleted_count == 0:
+    removed = await tombstone_history_item(
+        progress_col=progress_collection,
+        history_col=history_collection,
+        user_id=current_user["_id"],
+        media_id=media_id,
+    )
+    if not removed:
         raise HTTPException(status_code=404, detail="History item not found")
     return {"message": "History item removed"}

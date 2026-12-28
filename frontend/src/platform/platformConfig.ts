@@ -10,10 +10,7 @@ export const DEFAULT_API_BASE_URL = "https://wought.onrender.com";
 
 function readViteApiBaseUrl(): string | undefined {
     try {
-        const meta = import.meta as ImportMeta & {
-            env?: Record<string, string | undefined>;
-        };
-        return meta.env?.VITE_API_BASE_URL;
+        return import.meta.env.VITE_API_BASE_URL;
     } catch {
         return undefined;
     }

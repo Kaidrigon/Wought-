@@ -2,6 +2,8 @@ import {
     apiFetch,
     API_BASE_URL,
 } from "../api/api";
+import { anilistRequestManager } from "../api/anilistRequestManager";
+import { ApiHttpError } from "../../utils/httpErrors";
 
 import type {
     SeasonData,
@@ -51,23 +53,41 @@ export async function getDetails(
                 ? `/tv/${id}`
                 : `/anime/${id}`;
 
-    const response =
-        await apiFetch(endpoint);
+    let data: DetailsData;
+    if (type === "anime") {
+        try {
+            data = await anilistRequestManager.run<DetailsData>(
+                "details",
+                endpoint,
+                () => apiFetch(endpoint)
+            );
+        } catch (err) {
+            const status =
+                err && typeof err === "object" && "status" in err
+                    ? Number((err as { status?: number }).status)
+                    : 0;
+            if (status > 0) {
+                throw new ApiHttpError(
+                    err instanceof Error ? err.message : "Unable to load this title.",
+                    status
+                );
+            }
+            throw err;
+        }
+    } else {
+        const response = await apiFetch(endpoint);
 
-    if (!response.ok) {
-        const data =
-            await response
-                .json()
-                .catch(() => null);
+        if (!response.ok) {
+            const errData = await response.json().catch(() => null);
 
-        throw new Error(
-            data?.detail ||
-            "Unable to load this title."
-        );
+            throw new ApiHttpError(
+                errData?.detail || "Unable to load this title.",
+                response.status
+            );
+        }
+
+        data = await response.json();
     }
-
-    const data =
-        await response.json();
 
     return {
         ...data,
@@ -164,9 +184,10 @@ export async function getTVSeason(
                 .json()
                 .catch(() => null);
 
-        throw new Error(
+        throw new ApiHttpError(
             data?.detail ||
-            "Unable to load this season."
+            "Unable to load this season.",
+            response.status
         );
     }
 
@@ -215,23 +236,41 @@ export async function getPerson(
             ? `/anime/person/${personId}`
             : `/person/${personId}`;
 
-    const response =
-        await apiFetch(endpoint);
+    let data: PersonData;
+    if (type === "anime") {
+        try {
+            data = await anilistRequestManager.run<PersonData>(
+                "person",
+                endpoint,
+                () => apiFetch(endpoint)
+            );
+        } catch (err) {
+            const status =
+                err && typeof err === "object" && "status" in err
+                    ? Number((err as { status?: number }).status)
+                    : 0;
+            if (status > 0) {
+                throw new ApiHttpError(
+                    err instanceof Error ? err.message : "Unable to load this person.",
+                    status
+                );
+            }
+            throw err;
+        }
+    } else {
+        const response = await apiFetch(endpoint);
 
-    if (!response.ok) {
-        const data =
-            await response
-                .json()
-                .catch(() => null);
+        if (!response.ok) {
+            const errData = await response.json().catch(() => null);
 
-        throw new Error(
-            data?.detail ||
-            "Unable to load this person."
-        );
+            throw new ApiHttpError(
+                errData?.detail || "Unable to load this person.",
+                response.status
+            );
+        }
+
+        data = await response.json();
     }
-
-    const data =
-        await response.json();
 
     return {
         ...data,
@@ -356,15 +395,10 @@ export async function getTVRecommendations(
 export async function getAnimeRecommendations(
     animeId: number
 ): Promise<RecommendationItem[]> {
-    const response = await apiFetch(
-        `/recommendations/anime/${animeId}`
+    const endpoint = `/recommendations/anime/${animeId}`;
+    return anilistRequestManager.run<RecommendationItem[]>(
+        "recommendations",
+        endpoint,
+        () => apiFetch(endpoint)
     );
-
-    if (!response.ok) {
-        throw new Error(
-            "Unable to load anime recommendations."
-        );
-    }
-
-    return response.json();
 }

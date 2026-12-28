@@ -1,9 +1,9 @@
 
 import { apiFetch } from "../../api/api";
+import { anilistRequestManager } from "../../api/anilistRequestManager";
 
 import {
     asRecord,
-    getApiError,
     getArray,
     getGenres,
     getMediaTitle,
@@ -223,24 +223,12 @@ export const anilistSource: CatalogSource = {
             params.set("page", String(request.page));
         }
 
-        const response = await apiFetch(
-            `/search/anime?${params.toString()}`
+        const endpoint = `/search/anime?${params.toString()}`;
+        const payload = await anilistRequestManager.run<unknown>(
+            "search",
+            endpoint,
+            () => apiFetch(endpoint)
         );
-
-        if (!response.ok) {
-            const errorData = await response
-                .json()
-                .catch(() => null);
-
-            throw new Error(
-                getApiError(
-                    errorData,
-                    "AniList search failed."
-                )
-            );
-        }
-
-        const payload: unknown = await response.json();
 
         const results = getArray(payload)
             .map(normalizeAniListMedia)

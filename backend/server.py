@@ -34,23 +34,11 @@ app.include_router(details.router)
 app.include_router(people.router)
 app.include_router(recommendations.router)
 app.include_router(roasts.router)
-# Legacy duplicate MeowTV/Castle router (routers/integrations.py) retired in Phase 14;
-# canonical Castle lives under /integrations/anyfilm/providers/castle/*.
-# Legacy files remain preserved on disk for reference.
-
-try:
-    from routers import anyfilm_integrations
-
-    app.include_router(anyfilm_integrations.router)
-except Exception:
-    logger.exception("Optional AnyFilm integrations router failed to initialize; continuing without it.")
-
-try:
-    from integrations.anivexa import router as anivexa_router
-
-    app.include_router(anivexa_router.router)
-except Exception:
-    logger.exception("Optional Anivexa integrations router failed to initialize; continuing without it.")
+# Legacy duplicate MeowTV/Castle router (routers/integrations.py) retired in Phase 14.
+# Cloud streaming and proxy routers (routers/anyfilm_integrations.py and
+# integrations/anivexa/router.py) were unmounted in Step P2: Render and Vercel
+# must not resolve stream URLs, proxy provider requests, or relay media.
+# Source modules remain preserved on disk for reference and future device-local porting.
 
 
 if __name__ == "__main__":

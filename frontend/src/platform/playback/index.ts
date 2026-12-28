@@ -2,6 +2,7 @@ export {
     createUnsupportedPlaybackAdapter,
     unsupportedPlaybackOperation,
 } from "./unsupportedPlaybackAdapter.ts";
+export { isPlaybackSourceExpired } from "./playbackTypes.ts";
 export type {
     PlaybackAdapter,
     PlaybackAdapterCapabilities,
@@ -9,8 +10,13 @@ export type {
     PlaybackEvent,
     PlaybackEventListener,
     PlaybackFormat,
+    PlaybackLoadRequest,
     PlaybackMediaSource,
     PlaybackOperationResult,
+    PlaybackSessionAdapter,
+    PlaybackSessionEvent,
+    PlaybackSessionEventListener,
+    PlaybackSessionState,
     PlaybackStateSnapshot,
     PlaybackStatus,
     PlaybackSubtitleTrack,

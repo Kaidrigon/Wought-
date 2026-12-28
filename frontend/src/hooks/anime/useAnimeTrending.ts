@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 
 import { apiFetch } from "../../services/api/api";
+import { anilistRequestManager } from "../../services/api/anilistRequestManager";
 import type { AnimeData } from "../../types/anime";
 
 interface UseAnimeTrendingReturn {
@@ -23,15 +24,11 @@ export default function useAnimeTrending(): UseAnimeTrendingReturn {
                 setLoading(true);
                 setError(null);
 
-                const response = await apiFetch("/trending/anime?page=1");
-
-                if (!response.ok) {
-                    throw new Error(
-                        `Failed to fetch trending anime (${response.status})`
-                    );
-                }
-
-                const data: AnimeData[] = await response.json();
+                const data = await anilistRequestManager.run<AnimeData[]>(
+                    "trending",
+                    "/trending/anime?page=1",
+                    () => apiFetch("/trending/anime?page=1")
+                );
 
                 if (!Array.isArray(data)) {
                     throw new Error("Unexpected trending anime response.");

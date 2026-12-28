@@ -20,6 +20,12 @@ import {
     getPerson,
 } from "../services/api/detailsApi";
 
+import { resolvePersonCreditRoute } from "../utils/creditRoute";
+import {
+    classifyRequestError,
+    type ClassifiedHttpError,
+} from "../utils/httpErrors";
+
 import type {
     PersonData,
 } from "../types/person";
@@ -42,6 +48,9 @@ export default function PersonPage() {
 
     const [error, setError] =
         useState("");
+
+    const [errorInfo, setErrorInfo] =
+        useState<ClassifiedHttpError | null>(null);
 
     const isAnime =
     section === "anime" ||
@@ -81,6 +90,7 @@ export default function PersonPage() {
             setLoading(true);
 
             setError("");
+            setErrorInfo(null);
 
             setData(null);
 
@@ -100,11 +110,9 @@ export default function PersonPage() {
 
                 setData(null);
 
-                setError(
-                    personError instanceof Error
-                        ? personError.message
-                        : "Unable to load this person."
-                );
+                const classified = classifyRequestError(personError, "person");
+                setErrorInfo(classified);
+                setError(classified.message);
 
             } finally {
 
@@ -128,47 +136,11 @@ export default function PersonPage() {
         creditId: number,
         mediaType?: string | null
     ) {
-
-        /*
-         * =================================================
-         * ANIME
-         * =================================================
-         *
-         * AniList media IDs must stay inside the
-         * anime detail route.
-         */
-
-        if (isAnime) {
-
-            navigate(
-                `/anime/anime/${creditId}`
-            );
-
+        const route = resolvePersonCreditRoute(creditId, mediaType, isAnime);
+        if (!route) {
             return;
         }
-
-        /*
-         * =================================================
-         * CINEMA
-         * =================================================
-         *
-         * TMDB credits use movie / tv routes.
-         */
-
-        if (
-            mediaType === "tv"
-        ) {
-
-            navigate(
-                `/cinema/tv/${creditId}`
-            );
-
-            return;
-        }
-
-        navigate(
-            `/cinema/movie/${creditId}`
-        );
+        navigate(route);
     }
 
     if (loading) {
@@ -200,6 +172,12 @@ export default function PersonPage() {
         error ||
         !data
     ) {
+        const displayError =
+            errorInfo ??
+            classifyRequestError(
+                error ? new Error(error) : { status: 404 },
+                "person"
+            );
 
         return (
             <main
@@ -213,17 +191,15 @@ export default function PersonPage() {
                 <div className="person-error">
 
                     <span>
-                        404
+                        {displayError.badge}
                     </span>
 
                     <h1>
-                        Who the hell is this?
+                        {displayError.heading}
                     </h1>
 
                     <p>
-                        Either this person doesn't exist,
-                        or the Wought+ archives decided
-                        to stop cooperating.
+                        {displayError.message}
                     </p>
 
                     <button

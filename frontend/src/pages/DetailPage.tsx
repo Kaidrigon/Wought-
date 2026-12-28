@@ -22,6 +22,10 @@ import type {
 import type { SeasonData } from "../types/seasons";
 import RecommendationSection from "./RecommendationSection";
 import { DetailPageSkeleton } from "../components/ui/Skeleton";
+import {
+    classifyRequestError,
+    type ClassifiedHttpError,
+} from "../utils/httpErrors";
 import "./DetailPage.css";
 import "./DetailSeasonPage.css";
 
@@ -60,6 +64,9 @@ export default function DetailPage() {
 
     const [error, setError] =
         useState("");
+
+    const [errorInfo, setErrorInfo] =
+        useState<ClassifiedHttpError | null>(null);
 
     const [roast, setRoast] =
         useState<string | null>(null);
@@ -108,6 +115,7 @@ export default function DetailPage() {
         async function loadDetail() {
             setLoading(true);
             setError("");
+            setErrorInfo(null);
             setData(null);
             setSeasonData(null);
 
@@ -147,11 +155,9 @@ export default function DetailPage() {
                     }
                 } catch (seasonError) {
                     if (!cancelled) {
-                        setError(
-                            seasonError instanceof Error
-                                ? seasonError.message
-                                : "Unable to load this season."
-                        );
+                        const classified = classifyRequestError(seasonError, "detail");
+                        setErrorInfo(classified);
+                        setError(classified.message);
                     }
                 } finally {
                     if (!cancelled) {
@@ -207,11 +213,9 @@ export default function DetailPage() {
                 );
             } catch (detailError) {
                 if (!cancelled) {
-                    setError(
-                        detailError instanceof Error
-                            ? detailError.message
-                            : "Dont tell me you need some tutorials even for this."
-                    );
+                    const classified = classifyRequestError(detailError, "detail");
+                    setErrorInfo(classified);
+                    setError(classified.message);
                 }
             } finally {
                 if (!cancelled) {
@@ -664,20 +668,24 @@ useEffect(() => {
         error ||
         (!data && !seasonData)
     ) {
+        const displayError =
+            errorInfo ??
+            classifyRequestError(
+                error ? new Error(error) : { status: 404 },
+                "detail"
+            );
+
         return (
             <main className={pageClass}>
                 <div className="detail-error">
-                    <span>404</span>
+                    <span>{displayError.badge}</span>
 
                     <h1>
-                        You broke it.
+                        {displayError.heading}
                     </h1>
 
                     <p>
-                        i built this entire site with my own thumb
-                        licking, pp jorking hands and THIS is how you
-                        repay me? just go home you broke my heart a
-                        little
+                        {displayError.message}
                     </p>
 
                     <button

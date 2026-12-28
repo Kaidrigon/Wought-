@@ -20,33 +20,9 @@ import {
 } from "lucide-react";
 
 import AnimeVideoPlayer from "../components/player/AnimeVideoPlayer";
-import AnyFilmHlsPlayer from "../components/player/AnyFilmHlsPlayer";
-import AnyFilmMp4Player from "../components/player/AnyFilmMp4Player";
-
-import {
-    isAnyFilmAniFamEnabled,
-    isAnyFilmCastleEnabled,
-    isAnyFilmMovieBoxEnabled,
-    resolveAniFamEpisode,
-    resolveCastleAnimeEpisode,
-    resolveMovieBoxAnimeEpisode,
-    type AnyFilmPlaybackEvent,
-    type AnyFilmResolvedEpisode,
-} from "../services/integrations/anyfilm";
-
-import {
-    buildAnivexaPlaybackPlan,
-    fetchAnivexaProviderEpisodes,
-    fetchAnivexaProviders,
-    fetchAnivexaWatch,
-    getRememberedAnivexaProvider,
-    isAnivexaEnabled,
-    rememberAnivexaProvider,
-    type AnivexaEpisode,
-    type AnivexaPlaybackPlan,
-    type AnivexaProviderInfo,
-    type AnivexaSingleProviderEpisodesResponse,
-} from "../services/integrations/anivexa";
+import AnivexaProviderHub from "../components/player/AnivexaProviderHub";
+import NativePlayerLauncher from "../components/player/NativePlayerLauncher";
+import { deriveNativeLauncherPhase } from "../components/player/nativeLauncherUtils";
 
 import {
     buildAnimePlayerUrl,
@@ -59,10 +35,24 @@ import type {
     AnimePlayerProviderId,
 } from "../services/player/animeTypes";
 
-type WatchProviderId = AnimePlayerProviderId | "anifam" | "castle" | "moviebox" | "anivexa";
+type NativeWatchProviderId = `native:${string}`;
+type WatchProviderId = AnimePlayerProviderId | NativeWatchProviderId | "anivexa-hub";
+
+function isNativeProviderId(id: WatchProviderId): id is NativeWatchProviderId {
+    return id.startsWith("native:");
+}
 
 import { apiFetch } from "../services/api/api";
-import { getAuthToken, storage, STORAGE_KEYS } from "../platform";
+import { getDetails } from "../services/api/detailsApi";
+import {
+    androidNativeEngine,
+    detectPlatform,
+    getAuthToken,
+    storage,
+    STORAGE_KEYS,
+    type NormalizedStreamSource,
+    type ProviderSummary,
+} from "../platform";
 
 import "./AnimeWatchPage.css";
 
@@ -234,11 +224,6 @@ export default function AnimeWatchPage() {
     =================================================
     */
 
-    const anifamEnabled = isAnyFilmAniFamEnabled();
-    const castleEnabled = isAnyFilmCastleEnabled();
-    const movieboxEnabled = isAnyFilmMovieBoxEnabled();
-    const anivexaEnabled = isAnivexaEnabled();
-
     const [
         selectedProviderId,
         setSelectedProviderId,
@@ -246,88 +231,84 @@ export default function AnimeWatchPage() {
         "megaplay"
     );
 
-    const [
-        anivexaProviders,
-        setAnivexaProviders,
-    ] = useState<AnivexaProviderInfo[]>([]);
+    const [nativeAvailable, setNativeAvailable] = useState(false);
+    const [nativeProviders, setNativeProviders] = useState<ProviderSummary[]>([]);
+    const [nativeLoading, setNativeLoading] = useState(false);
+    const [nativeLaunching, setNativeLaunching] = useState(false);
+    const [nativeActiveSession, setNativeActiveSession] = useState(false);
+    const [nativeError, setNativeError] = useState<string | null>(null);
+    const [nativeAudioUnsupported, setNativeAudioUnsupported] = useState(false);
+    const [nativeSource, setNativeSource] = useState<NormalizedStreamSource | null>(null);
+    const [nativeRetryToken, setNativeRetryToken] = useState(0);
+    const [nativeMeta, setNativeMeta] = useState<{
+        title: string;
+        artworkUrl: string | null;
+    } | null>(null);
+    const nativeUnsubscribeRef = useRef<(() => Promise<void>) | null>(null);
+    const nativeSessionIdRef = useRef<string | null>(null);
+    const saveProgressRef = useRef<
+        (currentTime: number, duration: number, completed?: boolean) => Promise<void>
+    >(async () => undefined);
+    const changeEpisodeRef = useRef<(nextEpisode: number) => void>(() => undefined);
 
-    const [
-        anivexaEpisodesByProvider,
-        setAnivexaEpisodesByProvider,
-    ] = useState<Record<string, AnivexaSingleProviderEpisodesResponse>>({});
-
-    const [
-        selectedAnivexaProvider,
-        setSelectedAnivexaProvider,
-    ] = useState<string | null>(() => getRememberedAnivexaProvider());
-
-    const [
-        anivexaEpisodesLoading,
-        setAnivexaEpisodesLoading,
-    ] = useState(false);
-
-    const [
-        anivexaEpisodesError,
-        setAnivexaEpisodesError,
-    ] = useState<string | null>(null);
-
-    const [
-        anivexaPlan,
-        setAnivexaPlan,
-    ] = useState<AnivexaPlaybackPlan | null>(null);
-
-    const [
-        anivexaWatchLoading,
-        setAnivexaWatchLoading,
-    ] = useState(false);
-
-    const [
-        anivexaWatchError,
-        setAnivexaWatchError,
-    ] = useState<string | null>(null);
-
-    const [
-        anivexaRetryToken,
-        setAnivexaRetryToken,
-    ] = useState(0);
-
-    const activeAnivexaEpisodesKey = selectedAnivexaProvider
-        ? `${animeId}:${selectedAnivexaProvider}`
+    const activeNativeProviderId = isNativeProviderId(selectedProviderId)
+        ? selectedProviderId.slice("native:".length)
         : null;
 
-    const activeAnivexaProviderEntry = activeAnivexaEpisodesKey
-        ? anivexaEpisodesByProvider[activeAnivexaEpisodesKey] ?? null
-        : null;
+    const activeNativeProvider = useMemo(
+        () =>
+            activeNativeProviderId
+                ? nativeProviders.find((p) => p.providerId === activeNativeProviderId) ?? null
+                : null,
+        [activeNativeProviderId, nativeProviders]
+    );
 
-    const activeAnivexaEpisodes: AnivexaEpisode[] = useMemo(() => {
-        if (!activeAnivexaProviderEntry) return [];
-        const list =
-            language === "dub"
-                ? activeAnivexaProviderEntry.dub
-                : activeAnivexaProviderEntry.sub;
-        if (list.length > 0) return list;
-        return activeAnivexaProviderEntry.sub;
-    }, [activeAnivexaProviderEntry, language]);
+    const anifamProvider = useMemo(
+        () => nativeProviders.find((p) => p.providerId === "anifam") ?? null,
+        [nativeProviders]
+    );
 
-    const [
-        anifamResolved,
-        setAnifamResolved,
-    ] = useState<AnyFilmResolvedEpisode | null>(null);
+    const anivexaProviders = useMemo(
+        () =>
+            nativeProviders.filter(
+                (p) =>
+                    p.providerId !== "anifam" &&
+                    (p.providerGroup === "anivexa" || !p.providerGroup)
+            ),
+        [nativeProviders]
+    );
 
-    const [
-        anifamLoading,
-        setAnifamLoading,
-    ] = useState(false);
+    const isAnivexaSelected =
+        selectedProviderId === "anivexa-hub" ||
+        (activeNativeProviderId !== null && activeNativeProviderId !== "anifam");
 
-    const [
-        anifamError,
-        setAnifamError,
-    ] = useState<string | null>(null);
+    useEffect(() => {
+        if (detectPlatform() !== "android") return;
+        let cancelled = false;
+        void (async () => {
+            const info = await androidNativeEngine.getAvailability();
+            if (cancelled || !info.available) return;
+            setNativeAvailable(true);
+            const listed = await androidNativeEngine.listProviders();
+            if (cancelled || !listed.ok) return;
+            setNativeProviders(
+                listed.data.filter((p) => p.enabled && p.capabilities.anime && p.capabilities.streams)
+            );
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
-    const [
-        anifamRetryToken,
-        setAnifamRetryToken,
-    ] = useState(0);
+    useEffect(() => {
+        return () => {
+            const unsub = nativeUnsubscribeRef.current;
+            nativeUnsubscribeRef.current = null;
+            if (unsub) {
+                void unsub();
+            }
+        };
+    }, []);
 
     /*
     =================================================
@@ -613,7 +594,130 @@ export default function AnimeWatchPage() {
 
     /*
     =================================================
-    BUILD PLAYER
+    BUILD NATIVE STREAM RESOLUTION
+    (Separated from iframe effect so returning from
+    Media3 and updating `resumeAt` never re-resolves
+    or flickers the launcher surface.)
+    =================================================
+    */
+
+    useEffect(() => {
+        if (!progressReady || !validAnimeId || !activeNativeProviderId) return;
+
+        clearAnimePlayerRequest();
+        setPlayer(null);
+        setError(null);
+        setNativeSource(null);
+        setNativeActiveSession(false);
+        setNativeLaunching(false);
+        setNativeAudioUnsupported(false);
+
+        if (!nativeAvailable) {
+            setNativeError("Native Android engine is unavailable on this device.");
+            setNativeLoading(false);
+            return;
+        }
+
+        const providerLabel = activeNativeProvider?.displayName ?? activeNativeProviderId.toUpperCase();
+
+        // Strict audio-mode check: never silently switch SUB <-> DUB or swap providers.
+        if (
+            activeNativeProvider &&
+            !activeNativeProvider.capabilities.audioModes.includes(language)
+        ) {
+            setNativeError(
+                `${providerLabel} only provides ${activeNativeProvider.capabilities.audioModes
+                    .map((m) => m.toUpperCase())
+                    .join("/")} streams. Switch audio or choose another provider.`
+            );
+            setNativeAudioUnsupported(true);
+            setNativeLoading(false);
+            return;
+        }
+
+        const reqId = `${activeNativeProviderId}-${animeId}-e${episode}-${language}-${Date.now()}`;
+        let cancelled = false;
+        setNativeError(null);
+        setNativeLoading(true);
+
+        void (async () => {
+            try {
+                const details = await getDetails("anime", animeId);
+                if (cancelled) return;
+                const artworkUrl =
+                    details.backdrop_link || details.banner_link || details.poster_link || null;
+                setNativeMeta({
+                    title: details.title,
+                    artworkUrl,
+                });
+
+                const titles = [details.title, details.romaji_title]
+                    .filter((t): t is string => Boolean(t && t.trim()));
+
+                const res = await androidNativeEngine.resolveStreams({
+                    requestId: reqId,
+                    identity: {
+                        canonicalId: `anime:${animeId}:e${episode}`,
+                        mediaSource: "anime",
+                        mediaType: "tv",
+                        anilistId: animeId,
+                        episode,
+                        titles,
+                        year: details.year ?? undefined,
+                    },
+                    audio: language,
+                    preferredProviderId: activeNativeProviderId,
+                    policy: {
+                        maxProviderAttempts: 1,
+                        maxSourcesPerProvider: 4,
+                        allowAudioFallback: false,
+                    },
+                });
+                if (cancelled) return;
+                if (!res.ok) {
+                    setNativeError(res.error.message);
+                    setNativeLoading(false);
+                    return;
+                }
+                if (res.data.selected.providerId !== activeNativeProviderId) {
+                    setNativeError(
+                        `${providerLabel} could not provide a ${language.toUpperCase()} stream for this episode.`
+                    );
+                    setNativeLoading(false);
+                    return;
+                }
+                setNativeSource(res.data.selected);
+                setNativeLoading(false);
+            } catch (err: unknown) {
+                if (cancelled) return;
+                setNativeError(
+                    err instanceof Error && err.message
+                        ? err.message
+                        : `Unable to resolve ${providerLabel} stream.`
+                );
+                setNativeLoading(false);
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+            void androidNativeEngine.cancel(reqId);
+        };
+    }, [
+        animeId,
+        episode,
+        language,
+        activeNativeProviderId,
+        activeNativeProvider,
+        validAnimeId,
+        progressReady,
+        nativeAvailable,
+        nativeRetryToken,
+    ]);
+
+    /*
+    =================================================
+    BUILD IFRAME PLAYER
     =================================================
     */
 
@@ -622,105 +726,35 @@ export default function AnimeWatchPage() {
 
         if (!validAnimeId) {
             setPlayer(null);
-            setAnifamResolved(null);
-            setAnifamLoading(false);
-            setAnifamError(null);
-
             setError("That anime ID is not valid.");
 
             return;
         }
 
-        setError(null);
-
-        if (selectedProviderId === "anivexa") {
-            if (!anivexaEnabled) {
-                setSelectedProviderId("megaplay");
-                return;
-            }
+        if (selectedProviderId === "anivexa-hub") {
             clearAnimePlayerRequest();
             setPlayer(null);
-            setAnifamResolved(null);
-            setAnifamError(null);
-            setAnifamLoading(false);
+            setError(null);
+            setNativeSource(null);
+            setNativeError(null);
+            setNativeAudioUnsupported(false);
+            setNativeLoading(false);
+            setNativeLaunching(false);
+            setNativeActiveSession(false);
             return;
         }
 
-        if (
-            selectedProviderId === "anifam" ||
-            selectedProviderId === "castle" ||
-            selectedProviderId === "moviebox"
-        ) {
-            const isCastle = selectedProviderId === "castle";
-            const isMovieBox = selectedProviderId === "moviebox";
-            if (
-                (isCastle && !castleEnabled) ||
-                (isMovieBox && !movieboxEnabled) ||
-                (!isCastle && !isMovieBox && !anifamEnabled)
-            ) {
-                setSelectedProviderId("megaplay");
-                return;
-            }
-
-            clearAnimePlayerRequest();
-            setPlayer(null);
-
-            const controller = new AbortController();
-            setAnifamResolved(null);
-            setAnifamError(null);
-            setAnifamLoading(true);
-
-            const resolverPromise = isMovieBox
-                ? resolveMovieBoxAnimeEpisode({
-                    anilistId: animeId,
-                    season,
-                    episode,
-                    signal: controller.signal,
-                })
-                : isCastle
-                    ? resolveCastleAnimeEpisode({
-                        anilistId: animeId,
-                        season,
-                        episode,
-                        language,
-                        signal: controller.signal,
-                    })
-                    : resolveAniFamEpisode({
-                        anilistId: animeId,
-                        episode,
-                        language,
-                        signal: controller.signal,
-                    });
-
-            resolverPromise
-                .then((resolved) => {
-                    if (controller.signal.aborted) return;
-                    setAnifamResolved(resolved);
-                    setAnifamLoading(false);
-                })
-                .catch((err: unknown) => {
-                    if (controller.signal.aborted) return;
-                    const label = isMovieBox
-                        ? "MovieBox"
-                        : isCastle
-                            ? "Castle"
-                            : "AniFam";
-                    const message =
-                        err instanceof Error && err.message
-                            ? err.message
-                            : `${label} declined to cooperate.`;
-                    setAnifamError(message);
-                    setAnifamLoading(false);
-                });
-
-            return () => {
-                controller.abort();
-            };
+        if (isNativeProviderId(selectedProviderId)) {
+            return;
         }
 
-        setAnifamResolved(null);
-        setAnifamError(null);
-        setAnifamLoading(false);
+        setError(null);
+        setNativeSource(null);
+        setNativeError(null);
+        setNativeAudioUnsupported(false);
+        setNativeLoading(false);
+        setNativeLaunching(false);
+        setNativeActiveSession(false);
 
         const result = buildAnimePlayerUrl(
             {
@@ -777,230 +811,121 @@ export default function AnimeWatchPage() {
         validAnimeId,
         progressReady,
         resumeAt,
-        anifamEnabled,
-        castleEnabled,
-        movieboxEnabled,
-        anivexaEnabled,
-        anifamRetryToken,
     ]);
 
-    /*
-    =================================================
-    ANIVEXA PROVIDER DISCOVERY, EPISODES & STREAM
-    =================================================
-    */
-
     useEffect(() => {
-        if (!anivexaEnabled || selectedProviderId !== "anivexa") {
-            return;
+        saveProgressRef.current = saveAnimeProgress;
+        changeEpisodeRef.current = changeEpisode;
+    });
+
+    async function handleLaunchNativePlayback() {
+        if (!nativeSource || nativeLaunching) return;
+
+        setNativeError(null);
+        setNativeLaunching(true);
+
+        const prevUnsub = nativeUnsubscribeRef.current;
+        nativeUnsubscribeRef.current = null;
+        if (prevUnsub) {
+            await prevUnsub().catch(() => undefined);
         }
 
-        const controller = new AbortController();
+        const sessionId = `pb-${animeId}-e${episode}-${Date.now()}`;
+        nativeSessionIdRef.current = sessionId;
+        const startPositionSec = Math.max(resumeAt, lastKnownTimeRef.current);
 
-        async function loadProviders() {
-            setAnivexaEpisodesError(null);
-            try {
-                const response = await fetchAnivexaProviders(controller.signal);
-                if (controller.signal.aborted) return;
-                if (!response.enabled || response.providers.length === 0) {
-                    setAnivexaProviders([]);
-                    setAnivexaEpisodesError(
-                        "Anivexa is currently disabled or has no providers enabled."
-                    );
-                    return;
-                }
-                setAnivexaProviders(response.providers);
-                const preferredOrder = [
-                    "anizone",
-                    "anikoto",
-                    "anihq",
-                    "animegg",
-                    "kaa",
-                    "animeheaven",
-                ];
-                setSelectedAnivexaProvider((current) => {
-                    if (
-                        current &&
-                        response.providers.some(
-                            (p) => p.provider === current && p.enabled && !p.cooling_down
-                        )
-                    ) {
-                        return current;
+        try {
+            const unsub = await androidNativeEngine.subscribePlaybackEvents((evt) => {
+                if (evt.playbackSessionId !== nativeSessionIdRef.current) return;
+
+                if (evt.type === "timeupdate") {
+                    const cur = evt.positionMs / 1000;
+                    const dur = evt.durationMs / 1000;
+                    lastKnownTimeRef.current = cur;
+                    lastKnownDurationRef.current = dur;
+                    const now = Date.now();
+                    if (now - lastProgressSaveRef.current >= PROGRESS_SAVE_INTERVAL) {
+                        lastProgressSaveRef.current = now;
+                        void saveProgressRef.current(cur, dur);
                     }
-                    const byOrder = preferredOrder.find((id) =>
-                        response.providers.some(
-                            (p) => p.provider === id && p.enabled && !p.cooling_down
-                        )
-                    );
-                    const fallback =
-                        response.providers.find((p) => p.enabled && !p.cooling_down)?.provider ??
-                        response.providers[0].provider;
-                    const chosen = byOrder ?? fallback;
-                    rememberAnivexaProvider(chosen);
-                    return chosen;
-                });
-            } catch (err: unknown) {
-                if (controller.signal.aborted) return;
-                setAnivexaProviders([]);
-                setAnivexaEpisodesError(
-                    err instanceof Error && err.message
-                        ? err.message
-                        : "Could not reach the Anivexa backend."
-                );
-            }
-        }
+                } else if (evt.type === "statechange") {
+                    if (evt.state === "playing") {
+                        setNativeLaunching(false);
+                        setNativeActiveSession(true);
+                    } else if (evt.state === "background") {
+                        setNativeLaunching(false);
+                        setNativeActiveSession(true);
+                        if (lastKnownTimeRef.current > 0) {
+                            setResumeAt(lastKnownTimeRef.current);
+                        }
+                    }
+                } else if (evt.type === "ended" && !completionHandledRef.current) {
+                    completionHandledRef.current = true;
+                    setNativeLaunching(false);
+                    setNativeActiveSession(false);
+                    const durSec = evt.durationMs / 1000;
+                    void saveProgressRef.current(durSec, durSec, true);
+                    changeEpisodeRef.current(episode + 1);
+                } else if (evt.type === "source_failed") {
+                    setNativeLaunching(false);
+                    setNativeActiveSession(false);
+                    setNativeError(evt.error.message);
+                } else if (evt.type === "disposed") {
+                    setNativeLaunching(false);
+                    setNativeActiveSession(true);
+                    const disposedPos =
+                        "positionMs" in evt && typeof evt.positionMs === "number" && evt.positionMs > 0
+                            ? evt.positionMs / 1000
+                            : lastKnownTimeRef.current;
+                    if (disposedPos > 0) {
+                        lastKnownTimeRef.current = disposedPos;
+                        setResumeAt(disposedPos);
+                    }
+                } else if (evt.type === "navigate_episode") {
+                    setNativeLaunching(false);
+                    setNativeActiveSession(false);
+                    const nextEp = episode + evt.delta;
+                    if (nextEp >= 1) {
+                        changeEpisodeRef.current(nextEp);
+                    }
+                }
+            });
+            nativeUnsubscribeRef.current = unsub;
 
-        void loadProviders();
+            const launchTitle = nativeMeta?.title
+                ? `${nativeMeta.title} · Episode ${episode}`
+                : `Anime ${animeId} · Episode ${episode}`;
 
-        return () => {
-            controller.abort();
-        };
-    }, [anivexaEnabled, selectedProviderId, anivexaRetryToken]);
+            const started = await androidNativeEngine.startPlayback({
+                playbackSessionId: sessionId,
+                sourceId: nativeSource.sourceId,
+                title: launchTitle,
+                providerName: activeNativeProvider?.displayName ?? nativeSource.serverName,
+                audio: language,
+                format: nativeSource.format,
+                resumePositionMs: startPositionSec > 0 ? Math.floor(startPositionSec * 1000) : 0,
+                autoPlay: true,
+                preferredSubtitleLang: "en",
+                hasPrevEpisode: episode > 1,
+                hasNextEpisode: true,
+            });
 
-    useEffect(() => {
-        if (
-            !anivexaEnabled ||
-            selectedProviderId !== "anivexa" ||
-            !validAnimeId ||
-            !selectedAnivexaProvider
-        ) {
-            return;
-        }
-
-        const providerId = selectedAnivexaProvider;
-        const cacheKey = `${animeId}:${providerId}`;
-        if (anivexaEpisodesByProvider[cacheKey]) {
-            return;
-        }
-
-        const controller = new AbortController();
-
-        async function loadProviderEpisodes() {
-            setAnivexaEpisodesLoading(true);
-            setAnivexaEpisodesError(null);
-            setAnivexaPlan(null);
-            setAnivexaWatchError(null);
-            try {
-                const response = await fetchAnivexaProviderEpisodes(
-                    providerId,
-                    animeId,
-                    controller.signal
-                );
-                if (controller.signal.aborted) return;
-                setAnivexaEpisodesByProvider((prev) => ({
-                    ...prev,
-                    [cacheKey]: response,
-                }));
-                setAnivexaEpisodesLoading(false);
-            } catch (err: unknown) {
-                if (controller.signal.aborted) return;
-                setAnivexaEpisodesError(
-                    err instanceof Error && err.message
-                        ? err.message
-                        : `${providerId} did not return episodes for this anime.`
-                );
-                setAnivexaEpisodesLoading(false);
-            }
-        }
-
-        void loadProviderEpisodes();
-
-        return () => {
-            controller.abort();
-        };
-    }, [
-        anivexaEnabled,
-        selectedProviderId,
-        validAnimeId,
-        animeId,
-        selectedAnivexaProvider,
-        anivexaEpisodesByProvider,
-        anivexaRetryToken,
-    ]);
-
-    useEffect(() => {
-        if (
-            !anivexaEnabled ||
-            selectedProviderId !== "anivexa" ||
-            !validAnimeId ||
-            !progressReady ||
-            !selectedAnivexaProvider ||
-            !activeAnivexaProviderEntry
-        ) {
-            return;
-        }
-
-        const providerId = selectedAnivexaProvider;
-        const providerEntry = activeAnivexaProviderEntry;
-        const controller = new AbortController();
-
-        async function resolveWatch() {
-            const candidateList =
-                language === "dub" ? providerEntry.dub : providerEntry.sub;
-            if (candidateList.length === 0) {
-                setAnivexaPlan(null);
-                setAnivexaWatchLoading(false);
-                setAnivexaWatchError(
-                    `${providerId} has no ${language.toUpperCase()} episodes for this title.`
-                );
+            if (!started.ok) {
+                setNativeLaunching(false);
+                setNativeError(started.error.message);
                 return;
             }
-
-            const matchedEpisode = candidateList.find(
-                (item) => Number(item.number) === episode
+            setNativeLaunching(false);
+            setNativeActiveSession(true);
+        } catch (err: unknown) {
+            setNativeLaunching(false);
+            setNativeError(
+                err instanceof Error && err.message
+                    ? err.message
+                    : "Unable to launch native Media3 player."
             );
-            if (!matchedEpisode) {
-                setAnivexaPlan(null);
-                setAnivexaWatchLoading(false);
-                setAnivexaWatchError(
-                    `${providerId} does not have ${language.toUpperCase()} episode ${episode}.`
-                );
-                return;
-            }
-
-            setAnivexaPlan(null);
-            setAnivexaWatchError(null);
-            setAnivexaWatchLoading(true);
-
-            try {
-                const watch = await fetchAnivexaWatch({
-                    provider: providerId,
-                    anilistId: animeId,
-                    episodeId: matchedEpisode.episode_id,
-                    audio: language,
-                    signal: controller.signal,
-                });
-                if (controller.signal.aborted) return;
-                setAnivexaPlan(buildAnivexaPlaybackPlan(watch));
-                setAnivexaWatchLoading(false);
-            } catch (err: unknown) {
-                if (controller.signal.aborted) return;
-                setAnivexaWatchError(
-                    err instanceof Error && err.message
-                        ? err.message
-                        : `Unable to resolve stream from ${providerId}.`
-                );
-                setAnivexaWatchLoading(false);
-            }
         }
-
-        void resolveWatch();
-
-        return () => {
-            controller.abort();
-        };
-    }, [
-        anivexaEnabled,
-        selectedProviderId,
-        validAnimeId,
-        progressReady,
-        selectedAnivexaProvider,
-        activeAnivexaProviderEntry,
-        animeId,
-        episode,
-        language,
-        anivexaRetryToken,
-    ]);
+    }
 
     /*
     =================================================
@@ -1072,89 +997,6 @@ export default function AnimeWatchPage() {
         setResumeAt(lastKnownTimeRef.current);
 
         setSelectedProviderId(providerId);
-    }
-
-    function selectAnivexaSubProvider(provider: string) {
-        if (provider === selectedAnivexaProvider) return;
-        setResumeAt(lastKnownTimeRef.current);
-        setAnivexaPlan(null);
-        setAnivexaWatchError(null);
-        setAnivexaEpisodesError(null);
-        rememberAnivexaProvider(provider);
-        setSelectedAnivexaProvider(provider);
-    }
-
-    async function handleAnyFilmEvent(
-        event: AnyFilmPlaybackEvent
-    ) {
-        if (
-            event.anilistId !== animeId ||
-            event.episode !== episode
-        ) {
-            return;
-        }
-
-        const currentTime = Math.max(
-            0,
-            Number(event.currentTime) || 0
-        );
-
-        const duration = Math.max(
-            0,
-            Number(event.duration) || 0
-        );
-
-        if (currentTime > 0) {
-            lastKnownTimeRef.current = currentTime;
-        }
-
-        if (duration > 0) {
-            lastKnownDurationRef.current = duration;
-        }
-
-        if (
-            event.status === "timeupdate" ||
-            event.status === "playing" ||
-            event.status === "seeked" ||
-            event.status === "paused"
-        ) {
-            const now = Date.now();
-
-            const shouldSaveImmediately =
-                event.status === "paused" ||
-                event.status === "seeked";
-
-            const shouldSavePeriodically =
-                now - lastProgressSaveRef.current >=
-                PROGRESS_SAVE_INTERVAL;
-
-            if (
-                shouldSaveImmediately ||
-                shouldSavePeriodically
-            ) {
-                lastProgressSaveRef.current = now;
-
-                await saveAnimeProgress(
-                    currentTime,
-                    duration
-                );
-            }
-        }
-
-        if (
-            event.status === "completed" &&
-            !completionHandledRef.current
-        ) {
-            completionHandledRef.current = true;
-
-            await saveAnimeProgress(
-                currentTime,
-                duration,
-                true
-            );
-
-            changeEpisode(episode + 1);
-        }
     }
 
     /*
@@ -1306,169 +1148,43 @@ console.log("[EXPECTED]", {
             </div>
 
             <section className="anime-watch-page__player">
-                {selectedProviderId === "anivexa" && anivexaEnabled ? (
-                    anivexaPlan?.mode === "hls" ? (
-                        <AnyFilmHlsPlayer
-                            key={`anivexa-hls:${selectedAnivexaProvider}:${anivexaPlan.primarySource.streamUrl}`}
-                            source={anivexaPlan.primarySource}
-                            anilistId={animeId}
-                            episode={episode}
-                            title={`${selectedAnivexaProvider ?? "Anivexa"} · Episode ${episode}`}
-                            startAt={resumeAt}
-                            onEvent={handleAnyFilmEvent}
-                            onFallbackRequested={() => changeProvider("megaplay")}
-                        />
-                    ) : anivexaPlan?.mode === "mp4" ? (
-                        <AnyFilmMp4Player
-                            key={`anivexa-mp4:${selectedAnivexaProvider}:${episode}`}
-                            sources={anivexaPlan.sources}
-                            initialSourceId={anivexaPlan.primarySource.sourceId}
-                            anilistId={animeId}
-                            episode={episode}
-                            eyebrow={`EP ${String(episode).padStart(2, "0")}`}
-                            title={`${selectedAnivexaProvider ?? "Anivexa"} · Episode ${episode}`}
-                            startAt={resumeAt}
-                            onEvent={handleAnyFilmEvent}
-                            onFallbackRequested={() => changeProvider("megaplay")}
-                        />
-                    ) : anivexaPlan?.mode === "embed" ? (
-                        <AnimeVideoPlayer
-                            key={`anivexa-embed:${selectedAnivexaProvider}:${anivexaPlan.embedUrl}`}
-                            url={anivexaPlan.embedUrl}
-                            title={`${anivexaPlan.serverName} · Episode ${episode}`}
-                            onEvent={handlePlayerEvent}
-                        />
-                    ) : anivexaPlan?.mode === "unsupported" ? (
-                        <div className="anime-watch-page__player-state anime-watch-page__anifam-state">
-                            <span className="anime-watch-page__signal">
-                                STREAM // UNSUPPORTED
-                            </span>
-                            <p>{anivexaPlan.reason}</p>
-                            <div className="anime-watch-page__anifam-actions">
-                                <button
-                                    type="button"
-                                    onClick={() => changeProvider("megaplay")}
-                                >
-                                    Switch to MegaPlay
-                                </button>
-                            </div>
-                        </div>
-                    ) : anivexaEpisodesError || anivexaWatchError ? (
-                        <div className="anime-watch-page__player-state anime-watch-page__anifam-state">
-                            <span className="anime-watch-page__signal">
-                                ANIVEXA // UNAVAILABLE
-                            </span>
-                            <p>{anivexaWatchError || anivexaEpisodesError}</p>
-                            <div className="anime-watch-page__anifam-actions">
-                                <button
-                                    type="button"
-                                    onClick={() => setAnivexaRetryToken((n) => n + 1)}
-                                >
-                                    Retry
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => changeProvider("megaplay")}
-                                >
-                                    Switch to MegaPlay
-                                </button>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="anime-watch-page__player-state">
-                            <span>
-                                {anivexaEpisodesLoading
-                                    ? "Discovering Anivexa providers and episodes..."
-                                    : anivexaWatchLoading
-                                        ? `Resolving ${selectedAnivexaProvider ?? "Anivexa"} stream...`
-                                        : "Preparing Anivexa player..."}
-                            </span>
-                        </div>
-                    )
-                ) : (selectedProviderId === "anifam" && anifamEnabled) ||
-                (selectedProviderId === "castle" && castleEnabled) ||
-                (selectedProviderId === "moviebox" && movieboxEnabled) ? (
-                    anifamResolved ? (
-                        selectedProviderId === "moviebox" ? (
-                            <AnyFilmMp4Player
-                                key={`moviebox:${anifamResolved.externalId}:${anifamResolved.season ?? 0}:${anifamResolved.episode}`}
-                                sources={anifamResolved.sources}
-                                initialSourceId={anifamResolved.selectedSource.sourceId}
-                                anilistId={animeId}
-                                episode={episode}
-                                eyebrow={`EP ${String(episode).padStart(2, "0")}`}
-                                title={`${anifamResolved.matchedTitle} · Episode ${episode}`}
-                                startAt={resumeAt}
-                                onEvent={handleAnyFilmEvent}
-                                onFallbackRequested={() =>
-                                    changeProvider(
-                                        anifamEnabled
-                                            ? "anifam"
-                                            : castleEnabled
-                                                ? "castle"
-                                                : "megaplay"
-                                    )
-                                }
-                            />
-                        ) : (
-                            <AnyFilmHlsPlayer
-                                key={`${anifamResolved.selectedSource.sourceId}:${anifamResolved.selectedSource.streamUrl}`}
-                                source={anifamResolved.selectedSource}
-                                anilistId={animeId}
-                                episode={episode}
-                                title={`${anifamResolved.matchedTitle} · Episode ${episode}`}
-                                startAt={resumeAt}
-                                onEvent={handleAnyFilmEvent}
-                                onFallbackRequested={() =>
-                                    changeProvider(
-                                        selectedProviderId === "castle" && anifamEnabled
-                                            ? "anifam"
-                                            : "megaplay"
-                                    )
-                                }
-                            />
-                        )
-                    ) : anifamError ? (
-                        <div className="anime-watch-page__player-state anime-watch-page__anifam-state">
-                            <span className="anime-watch-page__signal">
-                                FEED // UNAVAILABLE
-                            </span>
-                            <p>{anifamError}</p>
-                            <div className="anime-watch-page__anifam-actions">
-                                <button
-                                    type="button"
-                                    onClick={() => setAnifamRetryToken((n) => n + 1)}
-                                >
-                                    Retry{" "}
-                                    {selectedProviderId === "moviebox"
-                                        ? "MovieBox"
-                                        : selectedProviderId === "castle"
-                                            ? "Castle"
-                                            : "AniFam"}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => changeProvider("megaplay")}
-                                >
-                                    Switch to MegaPlay
-                                </button>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="anime-watch-page__player-state">
-                            <span>
-                                {anifamLoading
-                                    ? `Locating the ${
-                                        selectedProviderId === "moviebox"
-                                            ? "MovieBox"
-                                            : selectedProviderId === "castle"
-                                                ? "Castle"
-                                                : "AniFam"
-                                    } feed...`
-                                    : "Restoring your place..."}
-                            </span>
-                        </div>
-                    )
+                {selectedProviderId === "anivexa-hub" ? (
+                    <AnivexaProviderHub
+                        providers={anivexaProviders}
+                        audio={language}
+                        onSelectProvider={(providerId) => changeProvider(`native:${providerId}`)}
+                        onFallbackIframe={() => changeProvider("megaplay")}
+                    />
+                ) : activeNativeProviderId ? (
+                    <NativePlayerLauncher
+                        phase={deriveNativeLauncherPhase({
+                            loading: nativeLoading,
+                            launching: nativeLaunching,
+                            activeSession: nativeActiveSession,
+                            hasSource: Boolean(nativeSource),
+                            hasError: Boolean(nativeError),
+                        })}
+                        providerName={
+                            activeNativeProvider?.displayName ?? activeNativeProviderId.toUpperCase()
+                        }
+                        episode={episode}
+                        title={nativeMeta?.title ?? null}
+                        artworkUrl={nativeMeta?.artworkUrl ?? null}
+                        audio={language}
+                        source={nativeSource}
+                        resumePositionSec={Math.max(resumeAt, lastKnownTimeRef.current)}
+                        errorMessage={nativeError}
+                        audioUnsupported={nativeAudioUnsupported}
+                        onPlay={() => void handleLaunchNativePlayback()}
+                        onRetry={() => setNativeRetryToken((n) => n + 1)}
+                        onBackToHub={
+                            activeNativeProviderId !== "anifam"
+                                ? () => changeProvider("anivexa-hub")
+                                : undefined
+                        }
+                        onFallbackIframe={() => changeProvider("megaplay")}
+                        onSwitchAudioToSub={() => changeLanguage("sub")}
+                    />
                 ) : player ? (
                     <AnimeVideoPlayer
                         key={`${selectedProviderId}:${player.url}`}
@@ -1639,65 +1355,23 @@ console.log("[EXPECTED]", {
                             frameXTV
                         </button>
 
-                        {anifamEnabled && (
+                        {nativeAvailable && anifamProvider && (
                             <button
                                 type="button"
                                 className={
-                                    selectedProviderId === "anifam"
-                                        ? "active"
-                                        : ""
+                                    selectedProviderId === "native:anifam" ? "active" : ""
                                 }
-                                onClick={() =>
-                                    changeProvider("anifam")
-                                }
+                                onClick={() => changeProvider("native:anifam")}
                             >
-                                AniFam
+                                Native · {anifamProvider.displayName}
                             </button>
                         )}
 
-                        {castleEnabled && (
+                        {nativeAvailable && anivexaProviders.length > 0 && (
                             <button
                                 type="button"
-                                className={
-                                    selectedProviderId === "castle"
-                                        ? "active"
-                                        : ""
-                                }
-                                onClick={() =>
-                                    changeProvider("castle")
-                                }
-                            >
-                                Castle
-                            </button>
-                        )}
-
-                        {movieboxEnabled && (
-                            <button
-                                type="button"
-                                className={
-                                    selectedProviderId === "moviebox"
-                                        ? "active"
-                                        : ""
-                                }
-                                onClick={() =>
-                                    changeProvider("moviebox")
-                                }
-                            >
-                                MovieBox
-                            </button>
-                        )}
-
-                        {anivexaEnabled && (
-                            <button
-                                type="button"
-                                className={
-                                    selectedProviderId === "anivexa"
-                                        ? "active"
-                                        : ""
-                                }
-                                onClick={() =>
-                                    changeProvider("anivexa")
-                                }
+                                className={isAnivexaSelected ? "active" : ""}
+                                onClick={() => changeProvider("anivexa-hub")}
                             >
                                 Anivexa
                             </button>
@@ -1705,84 +1379,6 @@ console.log("[EXPECTED]", {
                     </div>
                 </div>
             </section>
-
-            {selectedProviderId === "anivexa" && anivexaEnabled && (
-                <section className="anime-watch-page__anivexa-panel">
-                    {anivexaPlan &&
-                        "warning" in anivexaPlan &&
-                        anivexaPlan.warning && (
-                            <p className="anime-watch-page__anivexa-notice">
-                                {anivexaPlan.warning}
-                            </p>
-                        )}
-
-                    {anivexaProviders.length > 0 && (
-                        <div className="anime-watch-page__anivexa-row">
-                            <span className="anime-watch-page__provider-label">
-                                ANIVEXA SOURCES
-                            </span>
-                            <div className="anime-watch-page__provider-switch">
-                                {anivexaProviders.map((info) => {
-                                    const cached =
-                                        anivexaEpisodesByProvider[`${animeId}:${info.provider}`];
-                                    const count = cached
-                                        ? (language === "dub"
-                                            ? cached.dub.length
-                                            : cached.sub.length)
-                                        : null;
-                                    const disabled = !info.enabled || info.cooling_down;
-                                    return (
-                                        <button
-                                            key={info.provider}
-                                            type="button"
-                                            disabled={disabled}
-                                            className={
-                                                selectedAnivexaProvider === info.provider
-                                                    ? "active"
-                                                    : ""
-                                            }
-                                            title={
-                                                info.cooling_down
-                                                    ? `${info.display_name} cooling down`
-                                                    : info.display_name
-                                            }
-                                            onClick={() =>
-                                                selectAnivexaSubProvider(info.provider)
-                                            }
-                                        >
-                                            {info.display_name}
-                                            {count !== null ? ` (${count})` : ""}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-
-                    {activeAnivexaEpisodes.length > 0 && (
-                        <div className="anime-watch-page__anivexa-episodes">
-                            {activeAnivexaEpisodes.map((ep) => (
-                                <button
-                                    key={ep.episode_id}
-                                    type="button"
-                                    className={
-                                        Number(ep.number) === episode
-                                            ? "active"
-                                            : ""
-                                    }
-                                    title={ep.title ?? `Episode ${ep.number}`}
-                                    onClick={() =>
-                                        changeEpisode(Number(ep.number))
-                                    }
-                                >
-                                    <strong>{String(ep.number).padStart(2, "0")}</strong>
-                                    {ep.title && <span>{ep.title}</span>}
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                </section>
-            )}
         </div>
     );
 }

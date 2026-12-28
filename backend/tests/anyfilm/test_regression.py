@@ -23,6 +23,12 @@ class ExistingRoutesRegressionTests(unittest.TestCase):
             "/proxy-anime-image",
             "/search",
             "/search/anime",
+        }
+        missing = required - self.paths
+        self.assertEqual(missing, set(), f"Missing routes: {sorted(missing)}")
+
+    def test_decommissioned_cloud_streaming_routes_not_registered(self) -> None:
+        decommissioned = {
             "/integrations/anyfilm/status",
             "/integrations/anyfilm/providers",
             "/integrations/anyfilm/providers/{provider_id}/health",
@@ -31,10 +37,29 @@ class ExistingRoutesRegressionTests(unittest.TestCase):
             "/integrations/anyfilm/providers/{provider_id}/episodes/{media_id}",
             "/integrations/anyfilm/providers/{provider_id}/streams",
             "/integrations/anyfilm/proxy/hls/{ref}",
+            "/integrations/anyfilm/proxy/segment/{ref}",
+            "/integrations/anyfilm/proxy/subtitle/{ref}",
+            "/integrations/anyfilm/proxy/key/{ref}",
             "/integrations/anyfilm/proxy/moviebox/{ref}",
+            "/integrations/anivexa/status",
+            "/integrations/anivexa/providers",
+            "/integrations/anivexa/map/{anilist_id}",
+            "/integrations/anivexa/episodes/{anilist_id}",
+            "/integrations/anivexa/episodes/{provider}/{anilist_id}",
+            "/integrations/anivexa/watch/{provider}/{anilist_id}/{episode_id}",
+            "/integrations/anivexa/subtitles/{provider}/{anilist_id}/{episode_id}",
+            "/integrations/anivexa/proxy/hls/{ref}",
+            "/integrations/anivexa/proxy/segment/{ref}",
+            "/integrations/anivexa/proxy/key/{ref}",
+            "/integrations/anivexa/proxy/subtitle/{ref}",
+            "/integrations/anivexa/proxy/mp4/{ref}",
         }
-        missing = required - self.paths
-        self.assertEqual(missing, set(), f"Missing routes: {sorted(missing)}")
+        still_present = decommissioned & self.paths
+        self.assertEqual(
+            still_present,
+            set(),
+            f"Decommissioned cloud streaming routes still mounted: {sorted(still_present)}",
+        )
 
     def test_retired_meowtv_routes_not_registered(self) -> None:
         retired = {
@@ -51,10 +76,9 @@ class ExistingRoutesRegressionTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"message": "Welcome to the Wought+ API"})
 
-    def test_anyfilm_namespace_defaults_disabled(self) -> None:
-        resp = self.client.get("/integrations/anyfilm/status")
-        self.assertEqual(resp.status_code, 200)
-        self.assertFalse(resp.json()["enabled"])
+    def test_anyfilm_and_anivexa_routes_return_404(self) -> None:
+        self.assertEqual(self.client.get("/integrations/anyfilm/status").status_code, 404)
+        self.assertEqual(self.client.get("/integrations/anivexa/status").status_code, 404)
 
     def test_proxy_anime_image_rejects_non_anilist_url(self) -> None:
         resp = self.client.get("/proxy-anime-image", params={"url": "https://example.com/a.jpg"})
